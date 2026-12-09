@@ -120,6 +120,8 @@ struct PickerView: View {
                          help: "Record the microphone")
             optionToggle("Audio", on: "speaker.wave.2.fill", off: "speaker.slash", value: $app.systemAudio,
                          help: "Record system audio")
+            optionToggle("Camera", on: "video.fill", off: "video.slash", value: $app.camera,
+                         help: "Show your camera in a bubble")
             optionToggle("Cursor", on: "cursorarrow", off: "cursorarrow.slash", value: $app.showsCursor,
                          help: "Show the pointer in the recording")
             optionToggle("Clicks", on: "cursorarrow.click.2", off: "cursorarrow.click", value: $app.showsClicks,
@@ -491,6 +493,14 @@ struct SettingsView: View {
                 Text("Audio")
             } footer: {
                 Text("You can also switch these in the capture picker before each recording.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Show camera", isOn: $app.camera)
+            } header: {
+                Text("Camera")
+            } footer: {
+                Text("Shows a camera bubble in the corner of the recording. Drag it to move it, right-click to change its shape or size. It isn’t included when you record a single window.")
                     .foregroundStyle(.secondary)
             }
             Section {

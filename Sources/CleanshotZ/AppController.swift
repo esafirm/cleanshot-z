@@ -44,6 +44,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var compressionReduction: Double {
         didSet { defaults.set(compressionReduction, forKey: "compressionReduction") }
     }
+    @Published var camera: Bool {
+        didSet { defaults.set(camera, forKey: "camera") }
+    }
     /// Seconds of countdown before a recording starts, 0 for none.
     @Published var recordingCountdown: Int {
         didSet { defaults.set(recordingCountdown, forKey: "recordingCountdown") }
@@ -65,6 +68,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var preview: CapturePanel?
     private var recordingControls: CapturePanel?
     private var recordingScreen: NSScreen?
+    private var cameraBubble: CameraBubble?
     private var annotators: [AnnotateWindow] = []
     private var videoEditors: [VideoEditorWindow] = []
     private var quickLookURL: URL?
@@ -101,6 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         showsClicks = UserDefaults.standard.bool(forKey: "showsClicks")
         compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
         recordingCountdown = UserDefaults.standard.integer(forKey: "recordingCountdown")
+        camera = UserDefaults.standard.bool(forKey: "camera")
         super.init()
         if let path = defaults.string(forKey: "outputFolder") {
             outputFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -556,9 +561,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         Task {
             var options = options
             if options.microphone, !(await microphoneAllowed()) { options.microphone = false }
+            if camera, await cameraAllowed() { showCamera(in: recordingArea(source, screen: screen)) }
             let proceed = await countdown(recordingCountdown, on: screen)
             captureInProgress = false
-            guard proceed, recording == nil else { return }
+            guard proceed, recording == nil else {
+                closeCamera()
+                return
+            }
             let recording = Recording(url: url, source: source, options: options)
             self.recording = recording
             recordingScreen = screen
@@ -566,6 +575,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             recording.onFinish = { [weak self] result in
                 guard let self else { return }
                 self.recording = nil
+                closeCamera()
                 self.recordingDidChange()
                 switch result {
                 case let .success(url):
@@ -630,6 +640,53 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @objc func resumeRecording() { recording?.resume() }
     @objc func restartRecording() { recording?.restart() }
     @objc func deleteRecording() { recording?.discard() }
+
+    /// The recorded part of the screen in screen coordinates, used to place the camera bubble.
+    private func recordingArea(_ source: CaptureSource, screen: NSScreen?) -> CGRect {
+        guard let screen = screen ?? NSScreen.atPointer else { return .zero }
+        if case let .display(_, region?) = source {
+            return CGRect(x: screen.frame.minX + region.minX, y: screen.frame.maxY - region.maxY,
+                          width: region.width, height: region.height)
+        }
+        return screen.visibleFrame
+    }
+
+    private func showCamera(in area: CGRect) {
+        closeCamera()
+        guard let bubble = CameraBubble() else {
+            showError("Couldn’t open the camera", "No camera is available, so this recording continues without it.")
+            return
+        }
+        cameraBubble = bubble
+        bubble.show(in: area)
+        ScreenCapture.includedWindowIDs.insert(bubble.windowID)
+    }
+
+    private func closeCamera() {
+        guard let cameraBubble else { return }
+        ScreenCapture.includedWindowIDs.remove(cameraBubble.windowID)
+        cameraBubble.close()
+        self.cameraBubble = nil
+    }
+
+    private func cameraAllowed() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .video)
+        default:
+            let alert = NSAlert()
+            alert.messageText = "Camera access is off"
+            alert.informativeText = "This recording continues without the camera. To show yourself, allow \(appName) under Privacy & Security → Camera."
+            alert.addButton(withTitle: "Open System Settings")
+            alert.addButton(withTitle: "Continue")
+            NSApp.activate()
+            if alert.runModal() == .alertFirstButtonReturn,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                NSWorkspace.shared.open(url)
+            }
+            return false
+        }
+    }
 
     /// Asks for microphone access the first time. If access was denied earlier, offers System Settings
     /// and records without the microphone.

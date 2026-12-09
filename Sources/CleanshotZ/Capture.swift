@@ -81,6 +81,9 @@ enum CaptureSource {
 
 @MainActor
 enum ScreenCapture {
+    /// The app's own windows that captures should still include, like the camera bubble.
+    static var includedWindowIDs: Set<CGWindowID> = []
+
     static func content() async throws -> SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
@@ -139,7 +142,8 @@ enum ScreenCapture {
                 throw CaptureError.noDisplay
             }
             let selfApps = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-            filter = SCContentFilter(display: display, excludingApplications: selfApps, exceptingWindows: [])
+            let included = content.windows.filter { includedWindowIDs.contains($0.windowID) }
+            filter = SCContentFilter(display: display, excludingApplications: selfApps, exceptingWindows: included)
             if let region { config.sourceRect = region }
             size = region?.size ?? filter.contentRect.size
         case let .window(window):

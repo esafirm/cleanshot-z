@@ -26,6 +26,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Cleanshot Z shows your camera in a bubble when you turn on Camera for a screen recording.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Cleanshot Z records your microphone when you turn on Mic for a screen recording.</string>
     <key>NSScreenCaptureUsageDescription</key>
