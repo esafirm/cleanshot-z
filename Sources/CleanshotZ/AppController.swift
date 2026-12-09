@@ -9,13 +9,6 @@ enum PreviewItem {
     case recording(VideoPreview)
 }
 
-enum CaptureKind: String, CaseIterable, Identifiable {
-    case screenshot = "Screenshot"
-    case recording = "Recording"
-
-    var id: Self { self }
-}
-
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Cleanshot Z"
@@ -27,7 +20,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published private(set) var items: [PreviewItem] = []
     @Published private(set) var itemIndex = 0
     @Published private(set) var outputFolder: URL
-    @Published var pickerKind: CaptureKind = .screenshot
     @Published private(set) var recordingPhase: Recording.Phase?
     @Published var systemAudio: Bool {
         didSet { defaults.set(systemAudio, forKey: "systemAudio") }
@@ -43,6 +35,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
     @Published var compressionReduction: Double {
         didSet { defaults.set(compressionReduction, forKey: "compressionReduction") }
+    }
+    @Published var freezeScreen: Bool {
+        didSet { defaults.set(freezeScreen, forKey: "freezeScreen") }
+    }
+    @Published var showMagnifier: Bool {
+        didSet { defaults.set(showMagnifier, forKey: "showMagnifier") }
+    }
+    /// Area shape from the picker's aspect menu: "free", "fixed", or a ratio such as "16:9".
+    @Published var selectionAspect: String {
+        didSet { defaults.set(selectionAspect, forKey: "selectionAspect") }
+    }
+    @Published var fixedSize: CGSize {
+        didSet { defaults.set([fixedSize.width, fixedSize.height], forKey: "fixedSize") }
     }
     @Published var camera: Bool {
         didSet { defaults.set(camera, forKey: "camera") }
@@ -73,11 +78,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var videoEditors: [VideoEditorWindow] = []
     private var quickLookURL: URL?
     private var selection: Selection?
-    private var screenshotSelection: Task<Void, Never>?
     private var recording: Recording?
     private var captureInProgress = false
     private var requestedPermission = false
     private var quitAfterRecording = false
+
+    var selectionConstraint: SelectionConstraint {
+        if selectionAspect == "fixed" { return .fixed(fixedSize) }
+        let parts = selectionAspect.split(separator: ":").compactMap { Double($0) }
+        guard parts.count == 2, parts[1] > 0 else { return .free }
+        return .ratio(parts[0] / parts[1])
+    }
 
     var currentItem: PreviewItem? { items.indices.contains(itemIndex) ? items[itemIndex] : nil }
     var isRecording: Bool { recording != nil }
@@ -106,6 +117,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
         recordingCountdown = UserDefaults.standard.integer(forKey: "recordingCountdown")
         camera = UserDefaults.standard.bool(forKey: "camera")
+        freezeScreen = UserDefaults.standard.bool(forKey: "freezeScreen")
+        showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
+        selectionAspect = UserDefaults.standard.string(forKey: "selectionAspect") ?? "free"
+        let fixed = UserDefaults.standard.array(forKey: "fixedSize") as? [Double] ?? [800, 600]
+        fixedSize = CGSize(width: fixed.first ?? 800, height: fixed.last ?? 600)
         super.init()
         if let path = defaults.string(forKey: "outputFolder") {
             outputFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -136,14 +152,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let env = ProcessInfo.processInfo.environment
         let backdrop = env["CLEANSHOTZ_DEMO_BACKDROP"].flatMap { NSImage(contentsOfFile: $0) }
         switch demo {
-        case "picker", "picker-recording":
-            pickerKind = demo == "picker" ? .screenshot : .recording
-            systemAudio = demo == "picker-recording"
-            microphone = demo == "picker-recording"
-            showsClicks = false
-            showStage(size: CGSize(width: 860, height: 220), backdrop: backdrop) {
-                PickerView(app: self).frame(width: 780, height: 120)
+        case "picker":
+            showStage(size: CGSize(width: 1080, height: 220), backdrop: backdrop) {
+                PickerView(app: self).frame(width: 1040, height: 130)
             }
+        case "selection":
+            guard let screen = NSScreen.main, let id = screen.displayID, let backdrop,
+                  let image = backdrop.cgImage(forProposedRect: nil, context: nil, hints: nil) else { break }
+            let size = CGSize(width: 900, height: 560)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.title = "Demo Stage"
+            window.isReleasedWhenClosed = false
+            let view = SelectionView(screen: screen, displayID: id, mode: .area,
+                                     options: SelectionOptions(purpose: .screenshot, freeze: true, magnifier: true))
+            view.frame = CGRect(origin: .zero, size: size)
+            view.snapshot = image
+            view.demoPointer = CGPoint(x: 360, y: 210)
+            window.contentView = view
+            window.center()
+            window.makeKeyAndOrderFront(nil)
         case "countdown":
             let model = CountdownModel(total: 3)
             model.remaining = 3
@@ -266,7 +293,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        screenshotSelection?.cancel()
         guard let recording else { return .terminateNow }
         quitAfterRecording = true
         recording.stop()
@@ -303,7 +329,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             menu.addItem(.separator())
         }
 
-        for action in [.picker] + Action.captureSources {
+        for action in [.picker] + Action.captureSources + [.previousArea] {
             menu.addItem(menuItem(for: action))
         }
         if recordingPhase == nil {
@@ -418,41 +444,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         guard !captureInProgress else { return }
         switch action {
-        case .picker: showPicker(kind: .screenshot)
-        case .record: showPicker(kind: .recording)
+        case .picker: showPicker()
+        case .record: begin(.area, purpose: .recording)
+        case .previousArea: capturePreviousArea()
         case .showPreview:
             closePicker()
             reopenPreview()
-        case .area, .window, .fullscreen: begin(action, video: false)
+        case .area, .window, .fullscreen: begin(action)
         default: break
         }
     }
 
-    func begin(_ action: Action, video: Bool) {
+    /// Starts a capture. Area and window choices open the selection overlay first.
+    func begin(_ action: Action, purpose: CapturePurpose = .screenshot) {
         closePicker()
-        guard !captureInProgress, selection == nil, !video || recording == nil, checkPermission() else { return }
+        guard !captureInProgress, selection == nil, purpose != .recording || recording == nil, checkPermission() else { return }
         if action == .fullscreen {
             guard let screen = NSScreen.atPointer, let display = screen.displayID else {
                 showError("Couldn’t capture the display", CaptureError.noDisplay.localizedDescription)
                 return
             }
-            receive(.display(display, nil), screen: screen, copy: false, video: video)
-            return
-        }
-        if !video {
-            selectScreenshot(window: action == .window)
+            finishSelection(SelectionResult(source: .display(display, nil), screen: screen, copy: false, area: nil, frozen: nil),
+                            purpose: purpose)
             return
         }
 
-        let selection = Selection(mode: action == .window ? .window : .area, isRecording: video)
+        var options = SelectionOptions(purpose: purpose)
+        options.constraint = purpose == .screenshot || purpose == .recording ? selectionConstraint : .free
+        options.freeze = freezeScreen && (purpose == .screenshot || purpose == .ocr)
+        options.magnifier = showMagnifier
+        let selection = Selection(mode: action == .window ? .window : .area, options: options)
         self.selection = selection
         let restorePreview = preview?.isVisible == true
         if restorePreview { preview?.orderOut(nil) }
-        selection.onFinish = { [weak self] source, screen, copy in
+        selection.onFinish = { [weak self] result in
             guard let self else { return }
             self.selection = nil
             if restorePreview { self.preview?.orderFrontRegardless() }
-            if let source { self.receive(source, screen: screen, copy: copy, video: video) }
+            if let result { self.finishSelection(result, purpose: purpose) }
         }
         guard selection.show() else {
             selection.complete(nil)
@@ -484,53 +513,104 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    private func selectScreenshot(window: Bool) {
+    private func finishSelection(_ result: SelectionResult, purpose: CapturePurpose) {
+        if let area = result.area, let display = result.screen.displayID,
+           area.size != result.screen.frame.size, purpose == .screenshot || purpose == .recording {
+            rememberArea(area, display: display)
+        }
+        switch purpose {
+        case .screenshot: captureScreenshot(result)
+        case .recording: startRecording(result.source, screen: result.screen)
+        case .ocr, .scrolling: break
+        }
+    }
+
+    private func captureScreenshot(_ result: SelectionResult) {
         captureInProgress = true
-        let wasShowingPreview = preview?.isVisible == true
-        hidePreview()
-        screenshotSelection = Task {
-            defer {
-                screenshotSelection = nil
-                captureInProgress = false
-            }
+        Task {
+            defer { captureInProgress = false }
             do {
-                if let result = try await ScreenCapture.selectScreenshot(window: window) {
-                    show(.screenshot(result), on: NSScreen.atPointer)
-                } else if wasShowingPreview {
-                    preview?.orderFrontRegardless()
+                let capture = if let frozen = result.frozen {
+                    try CaptureResult(frozen)
+                } else {
+                    try await ScreenCapture.capture(result.source)
                 }
-            } catch is CancellationError {
-                if wasShowingPreview { preview?.orderFrontRegardless() }
+                if result.copy {
+                    do { try copyToClipboard(capture.data, type: capture.pasteboardType) }
+                    catch {
+                        show(.screenshot(capture), on: result.screen)
+                        throw error
+                    }
+                } else {
+                    show(.screenshot(capture), on: result.screen)
+                }
             } catch {
-                if wasShowingPreview { preview?.orderFrontRegardless() }
                 showError("Couldn’t complete the screenshot", error.localizedDescription)
             }
         }
     }
 
-    private func receive(_ source: CaptureSource, screen: NSScreen?, copy: Bool, video: Bool) {
-        if video {
-            startRecording(source, screen: screen)
+    // MARK: Previous area
+
+    /// The last area chosen for a screenshot or recording, in display points.
+    private(set) var lastArea: (display: CGDirectDisplayID, rect: CGRect)? {
+        get {
+            guard let values = defaults.array(forKey: "lastArea") as? [Double], values.count == 5 else { return nil }
+            return (CGDirectDisplayID(values[0]), CGRect(x: values[1], y: values[2], width: values[3], height: values[4]))
+        }
+        set {
+            objectWillChange.send()
+            guard let newValue else { defaults.removeObject(forKey: "lastArea"); return }
+            let rect = newValue.rect
+            defaults.set([Double(newValue.display), rect.minX, rect.minY, rect.width, rect.height], forKey: "lastArea")
+        }
+    }
+
+    private func rememberArea(_ rect: CGRect, display: CGDirectDisplayID) {
+        lastArea = (display, rect)
+    }
+
+    func capturePreviousArea() {
+        closePicker()
+        guard let lastArea, let screen = NSScreen.screens.first(where: { $0.displayID == lastArea.display }) else {
+            showToast(symbol: "viewfinder", title: "No previous area yet", detail: "Capture an area first.")
             return
         }
+        guard !captureInProgress, selection == nil, checkPermission() else { return }
+        captureScreenshot(SelectionResult(source: .display(lastArea.display, lastArea.rect), screen: screen, copy: false,
+                                          area: lastArea.rect, frozen: nil))
+    }
 
-        captureInProgress = true
-        Task {
-            defer { captureInProgress = false }
-            do {
-                let result = try await ScreenCapture.capture(source)
-                if copy {
-                    do { try copyToClipboard(result.data, type: result.pasteboardType) }
-                    catch {
-                        show(.screenshot(result), on: screen)
-                        throw error
-                    }
-                } else {
-                    show(.screenshot(result), on: screen)
-                }
-            } catch {
-                showError("Couldn’t complete the screenshot", error.localizedDescription)
-            }
+    // MARK: Toast
+
+    private var toast: CapturePanel?
+    private var toastTask: Task<Void, Never>?
+
+    /// A short notice near the bottom of the screen that fades out on its own.
+    func showToast(symbol: String, title: String, detail: String? = nil) {
+        toastTask?.cancel()
+        toast?.orderOut(nil)
+        let size = CGSize(width: 420, height: 100)
+        let panel = makePanel(size: size)
+        panel.title = "Notice"
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .screenSaver
+        let content = NSHostingView(rootView: ToastView(symbol: symbol, title: title, detail: detail))
+        content.sizingOptions = []
+        panel.contentView = content
+        if let visible = NSScreen.atPointer?.visibleFrame {
+            panel.setFrameOrigin(CGPoint(x: visible.midX - size.width / 2, y: visible.minY + 60))
+        }
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; panel.animator().alphaValue = 1 }
+        toast = panel
+        toastTask = Task { [weak panel] in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled, let panel else { return }
+            await NSAnimationContext.runAnimationGroup { $0.duration = 0.3; panel.animator().alphaValue = 0 }
+            panel.orderOut(nil)
         }
     }
 
@@ -713,16 +793,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         recording?.stop()
     }
 
-    func showPicker(kind: CaptureKind) {
+    func showPicker() {
         if picker?.isVisible == true {
-            if pickerKind == kind { closePicker() } else { pickerKind = kind }
+            closePicker()
             return
         }
         guard let screen = NSScreen.atPointer else { return }
-        pickerKind = kind
-        // Wide enough for the recording layout. Clicks on the transparent margin pass through.
-        let width: CGFloat = 780
-        let height: CGFloat = 120
+        // Wide enough for every mode. Clicks on the transparent margin pass through.
+        let width: CGFloat = 1040
+        let height: CGFloat = 130
         let panel = makePanel(size: CGSize(width: width, height: height))
         panel.title = "Capture Picker"
         // The SwiftUI panels draw their own shadows, which follow layout changes.
@@ -743,24 +822,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
+    /// Single-letter shortcuts for each All-In-One mode, shown in the button tooltips.
     private func pickerKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         guard !event.isARepeat, modifiers.isEmpty else { return false }
         switch event.keyCode {
         case UInt16(kVK_Escape): closePicker()
-        case UInt16(kVK_ANSI_S): pickerKind = .screenshot
-        case UInt16(kVK_ANSI_R): pickerKind = .recording
-        case UInt16(kVK_ANSI_1): selectCaptureSource(.area)
-        case UInt16(kVK_ANSI_2): selectCaptureSource(.window)
-        case UInt16(kVK_ANSI_3): selectCaptureSource(.fullscreen)
+        case UInt16(kVK_ANSI_A): begin(.area)
+        case UInt16(kVK_ANSI_F): begin(.fullscreen)
+        case UInt16(kVK_ANSI_W): begin(.window)
+        case UInt16(kVK_ANSI_R): begin(.area, purpose: .recording)
+        case UInt16(kVK_ANSI_P): capturePreviousArea()
         default: return false
         }
         return true
-    }
-
-    func selectCaptureSource(_ action: Action) {
-        if pickerKind == .recording && isRecording { return }
-        begin(action, video: pickerKind == .recording)
     }
 
     func closePicker() {

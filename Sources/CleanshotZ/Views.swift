@@ -84,85 +84,110 @@ struct HUDDivider: View {
 
 // MARK: - Capture picker (All-In-One bar)
 
+/// CleanShot's All-In-One bar: capture modes in one panel, the area size and shape in a second.
 struct PickerView: View {
     @ObservedObject var app: AppController
 
     var body: some View {
-        Group {
-            if app.pickerKind == .recording, app.recordingPhase != nil {
-                RecordingControlsView(app: app)
-            } else {
-                bar
-            }
+        HStack(spacing: 10) {
+            modes
+            sizePanel
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
-        .animation(.snappy(duration: 0.22), value: app.pickerKind)
-    }
-
-    private var isRecording: Bool { app.pickerKind == .recording }
-
-    private var bar: some View {
-        HStack(spacing: 10) {
-            modes
-            if isRecording {
-                recordingOptions
-                    .transition(.scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
-            }
-        }
-    }
-
-    /// Toggles for what the next recording includes, like CleanShot's recording panel.
-    private var recordingOptions: some View {
-        HStack(spacing: 2) {
-            optionToggle("Mic", on: "mic.fill", off: "mic.slash", value: $app.microphone,
-                         help: "Record the microphone")
-            optionToggle("Audio", on: "speaker.wave.2.fill", off: "speaker.slash", value: $app.systemAudio,
-                         help: "Record system audio")
-            optionToggle("Camera", on: "video.fill", off: "video.slash", value: $app.camera,
-                         help: "Show your camera in a bubble")
-            optionToggle("Cursor", on: "cursorarrow", off: "cursorarrow.slash", value: $app.showsCursor,
-                         help: "Show the pointer in the recording")
-            optionToggle("Clicks", on: "cursorarrow.click.2", off: "cursorarrow.click", value: $app.showsClicks,
-                         help: "Highlight mouse clicks")
-                .disabled(!app.showsCursor)
-                .opacity(app.showsCursor ? 1 : 0.4)
-        }
-        .padding(7)
-        .hudPanel()
-    }
-
-    private func optionToggle(_ title: String, on: String, off: String, value: Binding<Bool>, help: String) -> some View {
-        HUDButton(title: title, symbol: value.wrappedValue ? on : off, selected: value.wrappedValue,
-                  tint: value.wrappedValue ? .white : .white.opacity(0.5), width: 64) {
-            value.wrappedValue.toggle()
-        }
-        .accessibilityLabel(help)
-        .accessibilityValue(value.wrappedValue ? "On" : "Off")
-        .help("\(help): \(value.wrappedValue ? "on" : "off")")
     }
 
     private var modes: some View {
         HStack(spacing: 2) {
-            ForEach(Array(Action.captureSources.enumerated()), id: \.element) { index, action in
-                let name = action == .fullscreen ? "Fullscreen" : action == .window ? "Window" : "Area"
-                let symbol = action == .fullscreen ? "display" : action == .window ? "macwindow" : "viewfinder"
-                HUDButton(title: name, symbol: symbol, tint: isRecording ? recordRed : .white) {
-                    app.selectCaptureSource(action)
-                }
-                .accessibilityLabel((isRecording ? "Record " : "Capture ") + name)
-                .help("\(isRecording ? "Record" : "Capture") \(name.lowercased()) (\(index + 1))")
-            }
+            mode("Area", symbol: "viewfinder", key: "A") { app.begin(.area) }
+            mode("Fullscreen", symbol: "display", key: "F") { app.begin(.fullscreen) }
+            mode("Window", symbol: "macwindow", key: "W") { app.begin(.window) }
             HUDDivider()
-            HUDButton(title: "Recording", symbol: isRecording ? "video.fill" : "video", selected: isRecording,
-                      tint: isRecording ? recordRed : .white, selectedFill: recordRed.opacity(0.2)) {
-                app.pickerKind = isRecording ? .screenshot : .recording
-            }
-            .help(isRecording ? "Back to screenshots (S)" : "Record the screen (R)")
+            mode("Recording", symbol: "video", key: "R") { app.begin(.area, purpose: .recording) }
+                .disabled(app.isRecording)
         }
         .padding(7)
         .hudPanel()
+    }
+
+    private func mode(_ title: String, symbol: String, key: String, action: @escaping () -> Void) -> some View {
+        HUDButton(title: title, symbol: symbol, width: 84, action: action)
+            .help("\(title) (\(key))")
+    }
+
+    /// Size wells and the aspect menu. The wells show the previous area until a fixed size is typed.
+    private var sizePanel: some View {
+        HStack(spacing: 8) {
+            SizeWell(value: sizeBinding(\.width))
+            Text(verbatim: "×").font(.system(size: 15)).foregroundStyle(.white.opacity(0.55))
+            SizeWell(value: sizeBinding(\.height))
+            HUDDivider()
+            Menu {
+                Picker("Shape", selection: $app.selectionAspect) {
+                    Text("Freeform").tag("free")
+                    Text("Square (1:1)").tag("1:1")
+                    Text("4:3").tag("4:3")
+                    Text("3:2").tag("3:2")
+                    Text("16:9").tag("16:9")
+                    Text("Fixed Size").tag("fixed")
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                Button("Capture Previous Area (P)", action: app.capturePreviousArea)
+                    .disabled(app.lastArea == nil)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "crop").font(.system(size: 19))
+                    if app.selectionAspect != "free" {
+                        Text(app.selectionAspect == "fixed" ? "Fixed" : app.selectionAspect)
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).opacity(0.7)
+                }
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(height: 62)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Area shape and previous area")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .hudPanel()
+    }
+
+    private func sizeBinding(_ side: WritableKeyPath<CGSize, CGFloat>) -> Binding<Int> {
+        Binding {
+            let size = app.selectionAspect == "fixed" ? app.fixedSize : (app.lastArea?.rect.size ?? app.fixedSize)
+            return Int(size[keyPath: side])
+        } set: { value in
+            var size = app.selectionAspect == "fixed" ? app.fixedSize : (app.lastArea?.rect.size ?? app.fixedSize)
+            size[keyPath: side] = CGFloat(min(max(value, 10), 10_000))
+            app.fixedSize = size
+            app.selectionAspect = "fixed"
+        }
+    }
+}
+
+/// A dark numeric well, like the width and height fields in CleanShot's bar.
+private struct SizeWell: View {
+    @Binding var value: Int
+
+    var body: some View {
+        TextField("", value: $value, format: .number.grouping(.never))
+            .textFieldStyle(.plain)
+            .multilineTextAlignment(.center)
+            .font(.system(size: 17, weight: .medium).monospacedDigit())
+            .foregroundStyle(.white)
+            .frame(width: 66, height: 36)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.black.opacity(0.35)))
+            .help("Type a size to capture a fixed area")
     }
 }
 
@@ -353,6 +378,7 @@ struct ToastView: View {
 private enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
     case shortcuts = "Shortcuts"
+    case screenshots = "Screenshots"
     case recording = "Screen Recording"
 
     var id: Self { self }
@@ -361,6 +387,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape.fill"
         case .shortcuts: "command"
+        case .screenshots: "camera.viewfinder"
         case .recording: "video.fill"
         }
     }
@@ -369,6 +396,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: .gray
         case .shortcuts: Color(red: 0.35, green: 0.38, blue: 0.45)
+        case .screenshots: .blue
         case .recording: .red
         }
     }
@@ -408,6 +436,7 @@ struct SettingsView: View {
                     switch page {
                     case .general: general
                     case .shortcuts: shortcuts
+                    case .screenshots: screenshots
                     case .recording: recording
                     }
                 }
@@ -484,6 +513,30 @@ struct SettingsView: View {
         }
     }
 
+    private var screenshots: some View {
+        Form {
+            Section {
+                Toggle("Show magnifier", isOn: $app.showMagnifier)
+                Toggle("Freeze screen while selecting", isOn: $app.freezeScreen)
+            } header: {
+                Text("Area selection")
+            } footer: {
+                Text("Arrow keys move the pointer by one point, or ten with Shift. Hold Shift to lock the shape, Option to draw from the center, and Space to move the selection.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Shape") {
+                Picker("Area shape", selection: $app.selectionAspect) {
+                    Text("Freeform").tag("free")
+                    Text("Square (1:1)").tag("1:1")
+                    Text("4:3").tag("4:3")
+                    Text("3:2").tag("3:2")
+                    Text("16:9").tag("16:9")
+                    Text("Fixed size").tag("fixed")
+                }
+            }
+        }
+    }
+
     private var recording: some View {
         Form {
             Section {
@@ -553,7 +606,7 @@ struct SettingsView: View {
                 }
             }
             shortcutSection("General", actions: [.picker, .record, .showPreview])
-            shortcutSection("Screenshots", actions: [.area, .window, .fullscreen])
+            shortcutSection("Screenshots", actions: [.area, .window, .fullscreen, .previousArea])
             shortcutSection("Quick Preview", actions: Action.previewActions)
             Section {
                 HStack {

@@ -4,7 +4,7 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 enum CaptureError: LocalizedError {
-    case noDisplay, emptyImage, clipboard, emptyRecording, selectionFailed
+    case noDisplay, emptyImage, clipboard, emptyRecording
 
     var errorDescription: String? {
         switch self {
@@ -12,7 +12,6 @@ enum CaptureError: LocalizedError {
         case .emptyImage: "The screenshot could not be encoded as PNG."
         case .clipboard: "The screenshot could not be copied."
         case .emptyRecording: "The recording ended before a video could be saved."
-        case .selectionFailed: "macOS couldn’t complete the selection."
         }
     }
 }
@@ -92,41 +91,6 @@ enum ScreenCapture {
         let (filter, config) = try await configuration(for: source)
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         return try CaptureResult(image)
-    }
-
-    static func selectScreenshot(window: Bool) async throws -> CaptureResult? {
-        let files = FileManager.default
-        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? files.removeItem(at: folder) }
-        let path = folder.appendingPathComponent("Capture.png")
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-i", "-x", "-o", "-t", "png", "-J", window ? "window" : "selection", path.path]
-        let diagnostics = Pipe()
-        capture.standardError = diagnostics
-        let status: Int32 = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                capture.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-                do {
-                    try Task.checkCancellation()
-                    try capture.run()
-                    if Task.isCancelled, capture.isRunning { capture.terminate() }
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        } onCancel: {
-            if capture.isRunning { capture.terminate() }
-        }
-        try Task.checkCancellation()
-        if files.fileExists(atPath: path.path) {
-            return try CaptureResult(png: Data(contentsOf: path))
-        }
-        if status != 0, !diagnostics.fileHandleForReading.readDataToEndOfFile().isEmpty {
-            throw CaptureError.selectionFailed
-        }
-        return nil
     }
 
     static func configuration(for source: CaptureSource) async throws -> (SCContentFilter, SCStreamConfiguration) {

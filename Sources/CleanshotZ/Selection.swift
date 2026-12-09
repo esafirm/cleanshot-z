@@ -3,6 +3,35 @@ import ScreenCaptureKit
 
 enum SelectionMode { case area, window }
 
+/// What a selection is for. Recordings let a plain click pick the whole screen.
+enum CapturePurpose { case screenshot, recording, ocr, scrolling }
+
+/// Shapes an area drag, from the aspect menu in the capture picker.
+enum SelectionConstraint: Equatable {
+    case free
+    case ratio(CGFloat)
+    /// A fixed size in points that follows the pointer. A click places it.
+    case fixed(CGSize)
+}
+
+struct SelectionOptions {
+    var purpose: CapturePurpose = .screenshot
+    var constraint: SelectionConstraint = .free
+    /// Shows a still image of the screen while selecting, and captures from it.
+    var freeze = false
+    var magnifier = true
+}
+
+struct SelectionResult {
+    let source: CaptureSource
+    let screen: NSScreen
+    let copy: Bool
+    /// The selected area in display points, top-left origin. Nil for windows.
+    let area: CGRect?
+    /// The selected pixels from the frozen screen, when the screen was frozen.
+    let frozen: CGImage?
+}
+
 final class CapturePanel: NSPanel {
     var onKey: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
@@ -23,16 +52,16 @@ final class Selection {
     private var panels: [CapturePanel] = []
     private var views: [SelectionView] = []
     private var mode: SelectionMode
-    private let isRecording: Bool
+    let options: SelectionOptions
     var windows: [SCWindow] = [] {
         didSet { views.forEach { $0.needsDisplay = true } }
     }
     var loadingWindows = true
-    var onFinish: ((CaptureSource?, NSScreen?, Bool) -> Void)?
+    var onFinish: ((SelectionResult?) -> Void)?
 
-    init(mode: SelectionMode, isRecording: Bool) {
+    init(mode: SelectionMode, options: SelectionOptions) {
         self.mode = mode
-        self.isRecording = isRecording
+        self.options = options
     }
 
     func show() -> Bool {
@@ -51,23 +80,10 @@ final class Selection {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             panel.acceptsMouseMovedEvents = true
             panel.setFrame(screen.frame, display: false)
-            let view = SelectionView(screen: screen, displayID: id, mode: mode, isRecording: isRecording)
+            let view = SelectionView(screen: screen, displayID: id, mode: mode, options: options)
             view.selection = self
             panel.contentView = view
-            panel.onKey = { [weak self] event in
-                guard let self else { return false }
-                if event.keyCode == 53 { complete(nil); return true }
-                if event.keyCode == 49, !event.isARepeat {
-                    if let activeDrag = views.first(where: { $0.isDragging }) {
-                        activeDrag.beginMoving()
-                    } else {
-                        setMode(mode == .area ? .window : .area)
-                    }
-                    return true
-                }
-                if event.keyCode == 49 { return true }
-                return false
-            }
+            panel.onKey = { [weak self] event in self?.key(event) ?? false }
             views.append(view)
             panels.append(panel)
             panel.orderFrontRegardless()
@@ -76,7 +92,54 @@ final class Selection {
                 panel.makeFirstResponder(view)
             }
         }
+        if options.freeze || options.magnifier {
+            Task { await loadSnapshots() }
+        }
         return !panels.isEmpty
+    }
+
+    private func key(_ event: NSEvent) -> Bool {
+        switch Int(event.keyCode) {
+        case 53:
+            complete(nil)
+        case 49:
+            guard !event.isARepeat else { return true }
+            if let activeDrag = views.first(where: { $0.isDragging }) {
+                activeDrag.beginMoving()
+            } else if options.purpose != .ocr && options.purpose != .scrolling {
+                setMode(mode == .area ? .window : .area)
+            }
+        case 123, 124, 125, 126:
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            let delta: CGVector = switch Int(event.keyCode) {
+            case 123: CGVector(dx: -step, dy: 0)
+            case 124: CGVector(dx: step, dy: 0)
+            case 125: CGVector(dx: 0, dy: -step)
+            default: CGVector(dx: 0, dy: step)
+            }
+            nudgePointer(by: delta)
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// Arrow keys move the pointer a point at a time (10 with Shift) for pixel-exact selections.
+    private func nudgePointer(by delta: CGVector) {
+        let location = NSEvent.mouseLocation
+        let target = CGPoint(x: location.x + delta.dx, y: location.y + delta.dy)
+        guard let primary = NSScreen.screens.first, NSScreen.screens.contains(where: { $0.frame.contains(target) }) else { return }
+        CGWarpMouseCursorPosition(CGPoint(x: target.x, y: primary.frame.maxY - target.y))
+        CGAssociateMouseAndMouseCursorPosition(1)
+        for view in views { view.pointerMoved(to: target) }
+    }
+
+    private func loadSnapshots() async {
+        for view in views {
+            guard let (filter, config) = try? await ScreenCapture.configuration(for: .display(view.displayID, nil)),
+                  let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) else { continue }
+            view.snapshot = image
+        }
     }
 
     private func setMode(_ mode: SelectionMode) {
@@ -88,13 +151,13 @@ final class Selection {
         }
     }
 
-    func complete(_ source: CaptureSource?, screen: NSScreen? = nil, copy: Bool = false) {
+    func complete(_ result: SelectionResult?) {
         for panel in panels { panel.orderOut(nil) }
         panels.removeAll()
         views.removeAll()
         let finish = onFinish
         onFinish = nil
-        finish?(source, screen, copy)
+        finish?(result)
     }
 
     func window(at point: CGPoint, display: CGDirectDisplayID) -> SCWindow? {
@@ -102,27 +165,57 @@ final class Selection {
         let global = CGPoint(x: frame.minX + point.x, y: frame.minY + point.y)
         return windows.first { $0.frame.contains(global) }
     }
+
+    /// The rectangle an area drag produces. `aspect` is width over height.
+    static func dragRect(from start: CGPoint, to end: CGPoint, aspect: CGFloat?, fromCenter: Bool, in bounds: CGRect) -> CGRect {
+        var dx = end.x - start.x, dy = end.y - start.y
+        if let aspect, aspect > 0 {
+            let width = abs(dx), height = abs(dy)
+            if width / max(height, 0.0001) > aspect {
+                dx = (dx < 0 ? -1 : 1) * height * aspect
+            } else {
+                dy = (dy < 0 ? -1 : 1) * width / aspect
+            }
+        }
+        let rect = fromCenter
+            ? CGRect(x: start.x - abs(dx), y: start.y - abs(dy), width: abs(dx) * 2, height: abs(dy) * 2)
+            : CGRect(from: start, to: CGPoint(x: start.x + dx, y: start.y + dy))
+        return rect.integral.intersection(bounds)
+    }
+
+    /// A fixed-size rectangle centered on the pointer, kept on screen.
+    static func fixedRect(_ size: CGSize, at point: CGPoint, in bounds: CGRect) -> CGRect {
+        let width = min(size.width, bounds.width), height = min(size.height, bounds.height)
+        let x = min(max(point.x - width / 2, bounds.minX), bounds.maxX - width)
+        let y = min(max(point.y - height / 2, bounds.minY), bounds.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height).integral
+    }
 }
 
 @MainActor
 final class SelectionView: NSView {
     let screen: NSScreen
     let displayID: CGDirectDisplayID
-    private let isRecording: Bool
+    private let options: SelectionOptions
     weak var selection: Selection?
     var mode: SelectionMode
+    /// The display as it looked when the selection opened. Feeds the magnifier and the frozen screen.
+    var snapshot: CGImage? {
+        didSet { needsDisplay = true }
+    }
     private var start: CGPoint?
     private var dragRect: CGRect = .zero
     private var initialMove: (point: CGPoint, rect: CGRect)?
+    private var lockedAspect: CGFloat?
     private var cursor: CGPoint = .zero
     private var tracking: NSTrackingArea?
     private var showsHint = true
 
-    init(screen: NSScreen, displayID: CGDirectDisplayID, mode: SelectionMode, isRecording: Bool) {
+    init(screen: NSScreen, displayID: CGDirectDisplayID, mode: SelectionMode, options: SelectionOptions) {
         self.screen = screen
         self.displayID = displayID
         self.mode = mode
-        self.isRecording = isRecording
+        self.options = options
         super.init(frame: CGRect(origin: .zero, size: screen.frame.size))
     }
 
@@ -150,18 +243,40 @@ final class SelectionView: NSView {
     override func mouseEntered(with event: NSEvent) { needsDisplay = true }
     override func mouseExited(with event: NSEvent) { needsDisplay = true }
 
+    /// Pointer position in this view, from a screen-coordinate location.
+    private func local(_ location: CGPoint) -> CGPoint {
+        CGPoint(x: location.x - screen.frame.minX, y: screen.frame.maxY - location.y)
+    }
+
+    func pointerMoved(to location: CGPoint) {
+        needsDisplay = true
+        guard screen.frame.contains(location), start != nil else { return }
+        cursor = local(location)
+        updateDrag(NSEvent.modifierFlags)
+    }
+
+    private var fixedSize: CGSize? {
+        if case let .fixed(size) = options.constraint { size } else { nil }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
         window?.makeFirstResponder(self)
         cursor = convert(event.locationInWindow, from: nil)
+        let copy = event.modifierFlags.contains(.control)
         if mode == .window {
             if let candidate = selection?.window(at: cursor, display: displayID) {
-                selection?.complete(.window(candidate), screen: screen, copy: event.modifierFlags.contains(.control))
+                selection?.complete(SelectionResult(source: .window(candidate), screen: screen, copy: copy, area: nil, frozen: nil))
             }
+            return
+        }
+        if let fixedSize {
+            finish(Selection.fixedRect(fixedSize, at: cursor, in: bounds), copy: copy)
             return
         }
         start = cursor
         dragRect = .zero
+        lockedAspect = nil
         showsHint = false
         needsDisplay = true
     }
@@ -184,9 +299,27 @@ final class SelectionView: NSView {
         initialMove = nil
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        guard start != nil else { return }
+        // Shift locks the shape the drag has right now.
+        if event.modifierFlags.contains(.shift) {
+            if lockedAspect == nil {
+                lockedAspect = dragRect.width > 1 && dragRect.height > 1 ? dragRect.width / dragRect.height : 1
+            }
+        } else {
+            lockedAspect = nil
+        }
+        updateDrag(event.modifierFlags)
+    }
+
     override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
+        guard start != nil else { return }
         cursor = convert(event.locationInWindow, from: nil)
+        updateDrag(event.modifierFlags)
+    }
+
+    private func updateDrag(_ flags: NSEvent.ModifierFlags) {
+        guard let start else { return }
         if let moving = initialMove {
             let x = moving.rect.minX + cursor.x - moving.point.x
             let y = moving.rect.minY + cursor.y - moving.point.y
@@ -195,7 +328,8 @@ final class SelectionView: NSView {
                 y: min(max(y, bounds.minY), bounds.maxY - dragRect.height)
             )
         } else {
-            dragRect = selectionRect(from: start, to: cursor, in: bounds)
+            let ratio: CGFloat? = if case let .ratio(value) = options.constraint { value } else { lockedAspect }
+            dragRect = Selection.dragRect(from: start, to: cursor, aspect: ratio, fromCenter: flags.contains(.option), in: bounds)
         }
         needsDisplay = true
     }
@@ -205,30 +339,63 @@ final class SelectionView: NSView {
         mouseDragged(with: event)
         start = nil
         initialMove = nil
+        lockedAspect = nil
+        let copy = event.modifierFlags.contains(.control)
         guard !dragRect.isNull, dragRect.width >= 2, dragRect.height >= 2 else {
             dragRect = .zero
+            // A plain click records the whole screen, like CleanShot.
+            if options.purpose == .recording {
+                finish(bounds, copy: false)
+                return
+            }
             showsHint = true
             needsDisplay = true
             return
         }
-        selection?.complete(.display(displayID, dragRect.integral.intersection(bounds)),
-                            screen: screen, copy: event.modifierFlags.contains(.control))
+        finish(dragRect.integral.intersection(bounds), copy: copy)
+    }
+
+    private func finish(_ rect: CGRect, copy: Bool) {
+        var frozen: CGImage?
+        if options.freeze, let snapshot {
+            let scale = CGFloat(snapshot.width) / bounds.width
+            frozen = snapshot.cropping(to: CGRect(x: rect.minX * scale, y: rect.minY * scale,
+                                                  width: rect.width * scale, height: rect.height * scale).integral)
+        }
+        selection?.complete(SelectionResult(source: .display(displayID, rect), screen: screen, copy: copy,
+                                            area: rect, frozen: frozen))
     }
 
     override func rightMouseDown(with event: NSEvent) { selection?.complete(nil) }
 
+    #if DEBUG
+    /// Fixed pointer for demo screenshots.
+    var demoPointer: CGPoint?
+    #endif
+
     override func draw(_ dirtyRect: NSRect) {
-        let rect: CGRect
-        let pointer = NSEvent.mouseLocation
-        if mode == .window,
-           screen.frame.contains(pointer),
-           let window = selection?.window(at: CGPoint(x: pointer.x - screen.frame.minX,
-                                                        y: screen.frame.maxY - pointer.y),
-                                          display: displayID) {
-            let display = CGDisplayBounds(displayID)
-            rect = window.frame.offsetBy(dx: -display.minX, dy: -display.minY).intersection(bounds)
-        } else {
-            rect = mode == .area ? dragRect : .zero
+        let pointerLocation = NSEvent.mouseLocation
+        var pointerHere = screen.frame.contains(pointerLocation)
+        var pointer = local(pointerLocation)
+        #if DEBUG
+        if let demoPointer { pointer = demoPointer; pointerHere = true }
+        #endif
+
+        if options.freeze, let snapshot {
+            NSImage(cgImage: snapshot, size: bounds.size).draw(in: bounds, from: .zero, operation: .copy, fraction: 1,
+                                                               respectFlipped: true, hints: nil)
+        }
+
+        var rect: CGRect = .zero
+        if mode == .window {
+            if pointerHere, let window = selection?.window(at: pointer, display: displayID) {
+                let display = CGDisplayBounds(displayID)
+                rect = window.frame.offsetBy(dx: -display.minX, dy: -display.minY).intersection(bounds)
+            }
+        } else if start != nil {
+            rect = dragRect
+        } else if let fixedSize, pointerHere {
+            rect = Selection.fixedRect(fixedSize, at: pointer, in: bounds)
         }
 
         let shade = NSBezierPath(rect: bounds)
@@ -240,8 +407,8 @@ final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.27).setFill()
         shade.fill()
 
-        if mode == .area, start == nil, screen.frame.contains(pointer) {
-            drawCrosshair(at: CGPoint(x: pointer.x - screen.frame.minX, y: screen.frame.maxY - pointer.y))
+        if mode == .area, start == nil, fixedSize == nil, pointerHere {
+            drawCrosshair(at: pointer)
         }
 
         if !rect.isEmpty {
@@ -252,23 +419,37 @@ final class SelectionView: NSView {
             if mode == .area {
                 let scale = screen.backingScaleFactor
                 let size = "\(Int((rect.width * scale).rounded())) × \(Int((rect.height * scale).rounded()))"
-                drawBadge(isRecording ? "Release to record  •  \(size)" : size,
-                          center: rect.midX, top: min(rect.maxY + 7, bounds.maxY - 31))
+                let text = switch options.purpose {
+                case .recording: "Release to record  •  \(size)"
+                case .ocr: "Release to copy text  •  \(size)"
+                case .scrolling: "Release to select  •  \(size)"
+                case .screenshot: size
+                }
+                drawBadge(text, center: rect.midX, top: min(rect.maxY + 7, bounds.maxY - 31))
             }
-        } else if showsHint && screen.frame.contains(pointer) {
-            let instruction: String
-            if mode == .area {
-                instruction = isRecording
-                    ? "Drag an area to record  •  Space for windows  •  Esc to cancel"
-                    : "Drag to capture  •  Space for windows  •  Esc to cancel"
-            } else if selection?.loadingWindows == true {
-                instruction = "Finding windows…"
-            } else {
-                instruction = isRecording
-                    ? "Click a window to record  •  Space for area  •  Esc to cancel"
-                    : "Click a window to capture  •  Space for area  •  Esc to cancel"
-            }
-            drawBadge(instruction, center: bounds.midX, top: bounds.maxY - 85)
+        } else if showsHint && pointerHere {
+            drawBadge(hint, center: bounds.midX, top: bounds.maxY - 85)
+        }
+
+        if options.magnifier, mode == .area, pointerHere, let snapshot {
+            drawMagnifier(at: pointer, from: snapshot)
+        }
+    }
+
+    private var hint: String {
+        if mode == .window {
+            if selection?.loadingWindows == true { return "Finding windows…" }
+            return options.purpose == .recording
+                ? "Click a window to record  •  Space for area  •  Esc to cancel"
+                : "Click a window to capture  •  Space for area  •  Esc to cancel"
+        }
+        switch options.purpose {
+        case .recording: return "Drag an area to record  •  Click for full screen  •  Space for windows  •  Esc to cancel"
+        case .ocr: return "Drag over the text to copy  •  Esc to cancel"
+        case .scrolling: return "Drag over the area that scrolls  •  Esc to cancel"
+        case .screenshot:
+            if fixedSize != nil { return "Click to capture  •  Esc to cancel" }
+            return "Drag to capture  •  Space for windows  •  Esc to cancel"
         }
     }
 
@@ -296,10 +477,7 @@ final class SelectionView: NSView {
         lines.move(to: CGPoint(x: point.x.rounded() + 0.5, y: bounds.minY))
         lines.line(to: CGPoint(x: point.x.rounded() + 0.5, y: bounds.maxY))
         lines.lineWidth = 1
-        NSColor.black.withAlphaComponent(0.35).setStroke()
-        lines.stroke()
-        NSColor.white.withAlphaComponent(0.55).setStroke()
-        lines.setLineDash([4, 4], count: 2, phase: 0)
+        NSColor(white: 0.25, alpha: 0.55).setStroke()
         lines.stroke()
 
         let scale = screen.backingScaleFactor
@@ -308,12 +486,64 @@ final class SelectionView: NSView {
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
         ])
         let size = label.size()
-        var origin = CGPoint(x: point.x + 10, y: point.y + 10)
-        if origin.x + size.width + 10 > bounds.maxX { origin.x = point.x - size.width - 18 }
-        if origin.y + size.height + 6 > bounds.maxY { origin.y = point.y - size.height - 14 }
+        var origin = CGPoint(x: point.x + 8, y: point.y + 6)
+        if origin.x + size.width + 10 > bounds.maxX { origin.x = point.x - size.width - 16 }
+        if origin.y + size.height + 6 > bounds.maxY { origin.y = point.y - size.height - 12 }
         let plate = CGRect(origin: origin, size: CGSize(width: size.width + 8, height: size.height + 4))
         NSColor.black.withAlphaComponent(0.7).setFill()
         NSBezierPath(roundedRect: plate, xRadius: 4, yRadius: 4).fill()
         label.draw(at: CGPoint(x: origin.x + 4, y: origin.y + 2))
+    }
+
+    /// CleanShot's loupe: a rounded square down-right of the pointer with the pixels around it
+    /// enlarged, and a grid band marking the pixel under the pointer.
+    private func drawMagnifier(at point: CGPoint, from snapshot: CGImage) {
+        let cells = 15, zoom: CGFloat = 8
+        let side = CGFloat(cells) * zoom
+        var frame = CGRect(x: point.x + 22, y: point.y + 36, width: side, height: side)
+        if frame.maxX > bounds.maxX - 4 { frame.origin.x = point.x - side - 22 }
+        if frame.maxY > bounds.maxY - 4 { frame.origin.y = point.y - side - 22 }
+        let shape = NSBezierPath(roundedRect: frame, xRadius: 14, yRadius: 14)
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        shadow.shadowBlurRadius = 10
+        shadow.shadowOffset = CGSize(width: 0, height: -3)
+        shadow.set()
+        NSColor.black.setFill()
+        shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        let scale = CGFloat(snapshot.width) / bounds.width
+        let center = CGPoint(x: (point.x * scale).rounded(.down), y: (point.y * scale).rounded(.down))
+        let half = CGFloat(cells / 2)
+        let wanted = CGRect(x: center.x - half, y: center.y - half, width: CGFloat(cells), height: CGFloat(cells))
+        let available = wanted.intersection(CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height))
+        if !available.isEmpty, let pixels = snapshot.cropping(to: available) {
+            let target = CGRect(x: frame.minX + (available.minX - wanted.minX) * zoom,
+                                y: frame.minY + (available.minY - wanted.minY) * zoom,
+                                width: available.width * zoom, height: available.height * zoom)
+            NSGraphicsContext.current?.imageInterpolation = .none
+            NSImage(cgImage: pixels, size: available.size).draw(in: target, from: .zero, operation: .copy, fraction: 1,
+                                                                respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none])
+        }
+        // Grid band through the center pixel.
+        let middle = CGRect(x: frame.minX + half * zoom, y: frame.minY + half * zoom, width: zoom, height: zoom)
+        NSColor(white: 0.45, alpha: 0.55).setFill()
+        CGRect(x: frame.minX, y: middle.minY, width: middle.minX - frame.minX, height: zoom).fill()
+        CGRect(x: middle.maxX, y: middle.minY, width: frame.maxX - middle.maxX, height: zoom).fill()
+        CGRect(x: middle.minX, y: frame.minY, width: zoom, height: middle.minY - frame.minY).fill()
+        CGRect(x: middle.minX, y: middle.maxY, width: zoom, height: frame.maxY - middle.maxY).fill()
+        NSColor.white.setStroke()
+        NSBezierPath(rect: middle.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor(white: 0.25, alpha: 0.9).setStroke()
+        let border = NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: 13, yRadius: 13)
+        border.lineWidth = 2
+        border.stroke()
     }
 }
