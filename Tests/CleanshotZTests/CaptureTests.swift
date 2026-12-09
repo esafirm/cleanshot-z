@@ -17,7 +17,7 @@ final class CaptureTests: XCTestCase {
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let result = try CaptureResult(XCTUnwrap(context.makeImage()))
         XCTAssertEqual(result.size, CGSize(width: 24, height: 16))
-        XCTAssertEqual(Array(result.png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        XCTAssertEqual(Array(result.data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
         XCTAssertTrue(result.filename.hasSuffix(".png"))
     }
 

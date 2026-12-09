@@ -216,7 +216,23 @@ final class AnnotationDocument: ObservableObject {
     private var redoStack: [Snapshot] = [] { didSet { canRedo = !redoStack.isEmpty } }
     private var snapshot: Snapshot { Snapshot(annotations: annotations, crop: crop) }
 
-    init(image: CGImage) { self.image = image }
+    /// Export compression, set from the bottom bar. Off keeps a lossless PNG.
+    @Published var compresses = false
+    @Published var reduction: Double
+
+    init(image: CGImage, reduction: Double = 0.5) {
+        self.image = image
+        self.reduction = reduction
+    }
+
+    /// What Copy, Save and drag hand out: the rendered PNG, or a JPEG when compression is on.
+    func export() -> CaptureResult? {
+        guard let png = render() else { return nil }
+        if compresses, let jpeg = try? Compressor.compressImage(png, reduction: reduction) {
+            return try? CaptureResult(data: jpeg, type: .jpeg, filename: captureFilename("Screenshot", extension: "jpg"))
+        }
+        return try? CaptureResult(png: png)
+    }
 
     var fullRect: CGRect { CGRect(origin: .zero, size: size) }
     /// The part of the image that gets exported.
@@ -890,10 +906,10 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
     private var outcome: Outcome?
     var onFinish: ((Outcome) -> Void)?
 
-    init?(result: CaptureResult, folder: URL) {
-        guard let source = CGImageSourceCreateWithData(result.png as CFData, nil),
+    init?(result: CaptureResult, folder: URL, reduction: Double) {
+        guard let source = CGImageSourceCreateWithData(result.data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        document = AnnotationDocument(image: image)
+        document = AnnotationDocument(image: image, reduction: reduction)
         self.folder = folder
         let visible = NSScreen.atPointer?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let backing = NSScreen.atPointer?.backingScaleFactor ?? 2
@@ -926,7 +942,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
 
     private func finish(_ outcome: Outcome) {
         document.applyCrop()
-        guard let png = document.render() else {
+        guard let export = document.export() else {
             fail("The image could not be encoded as PNG.")
             return
         }
@@ -935,9 +951,9 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
             case .copied:
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
-                guard pasteboard.setData(png, forType: .png) else { throw CaptureError.clipboard }
+                guard pasteboard.setData(export.data, forType: export.pasteboardType) else { throw CaptureError.clipboard }
             case .saved:
-                try png.write(to: folder.appendingPathComponent(captureFilename("Screenshot", extension: "png")),
+                try export.data.write(to: folder.appendingPathComponent(export.filename),
                               options: .withoutOverwriting)
             case .closed:
                 break
@@ -1057,10 +1073,15 @@ private struct AnnotateView: View {
 
     private var exportBar: some View {
         HStack(spacing: 10) {
-            Text(verbatim: "\(Int(document.outputRect.width)) × \(Int(document.outputRect.height))")
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                Text(verbatim: "\(Int(document.outputRect.width)) × \(Int(document.outputRect.height))")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                CompressionControl(enabled: $document.compresses, reduction: $document.reduction,
+                                   note: "Exports a JPEG. Transparency is flattened onto white.")
+                    .controlSize(.regular)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             DragHandle(document: document)
                 .frame(width: 104, height: 30)
                 .help("Drag the annotated image into another app")
@@ -1221,9 +1242,10 @@ final class DragHandleView: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {}
 
     override func mouseDragged(with event: NSEvent) {
-        guard let png = MainActor.assumeIsolated({ document.render() }), let image = NSImage(data: png) else { return }
-        let exporter = ScreenshotPromise(data: png, filename: captureFilename("Screenshot", extension: "png"))
-        let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: exporter)
+        guard let export = MainActor.assumeIsolated({ document.export() }) else { return }
+        let image = export.image
+        let exporter = ScreenshotPromise(data: export.data, filename: export.filename)
+        let provider = NSFilePromiseProvider(fileType: export.type.identifier, delegate: exporter)
         provider.userInfo = exporter
         let item = NSDraggingItem(pasteboardWriter: provider)
         let aspect = image.size.height / max(image.size.width, 1)

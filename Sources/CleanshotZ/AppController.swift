@@ -41,6 +41,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var showsClicks: Bool {
         didSet { defaults.set(showsClicks, forKey: "showsClicks") }
     }
+    @Published var compressionReduction: Double {
+        didSet { defaults.set(compressionReduction, forKey: "compressionReduction") }
+    }
+
+    /// Slider binding that snaps to 5% steps without drawing a tick for each one.
+    var snappedReduction: Binding<Double> {
+        Binding(get: { self.compressionReduction }, set: { self.compressionReduction = ($0 * 20).rounded() / 20 })
+    }
 
     private let defaults = UserDefaults.standard
     private let shortcuts = GlobalShortcuts()
@@ -85,6 +93,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         microphone = UserDefaults.standard.bool(forKey: "microphone")
         showsCursor = UserDefaults.standard.object(forKey: "showsCursor") as? Bool ?? true
         showsClicks = UserDefaults.standard.bool(forKey: "showsClicks")
+        compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
         super.init()
         if let path = defaults.string(forKey: "outputFolder") {
             outputFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -457,7 +466,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             do {
                 let result = try await ScreenCapture.capture(source)
                 if copy {
-                    do { try copyToClipboard(result.png) }
+                    do { try copyToClipboard(result.data, type: result.pasteboardType) }
                     catch {
                         show(.screenshot(result), on: screen)
                         throw error
@@ -716,10 +725,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         do {
             switch (action, currentItem) {
-            case let (.copy, .screenshot(result)): try copyToClipboard(result.png)
+            case let (.copy, .screenshot(result)): try copyToClipboard(result.data, type: result.pasteboardType)
             case let (.save, .screenshot(result)):
                 let url = outputFolder.appendingPathComponent(result.filename)
-                try result.png.write(to: url, options: .withoutOverwriting)
+                try result.data.write(to: url, options: .withoutOverwriting)
             case let (.copy, .recording(video)): recordingPlayer.play(video); return
             case let (.save, .recording(video)): NSWorkspace.shared.activateFileViewerSelecting([video.url]); return
             default: return
@@ -734,7 +743,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     /// Opens Annotate for a Quick Preview screenshot. Copying or saving there consumes the capture,
     /// like the same actions in Quick Preview. Closing keeps it, with the edits applied.
     func annotate(_ result: CaptureResult) {
-        guard let annotator = AnnotateWindow(result: result, folder: outputFolder) else {
+        guard let annotator = AnnotateWindow(result: result, folder: outputFolder, reduction: compressionReduction) else {
             showError("Couldn’t open the screenshot", CaptureError.emptyImage.localizedDescription)
             return
         }
@@ -778,7 +787,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             url = folder.appendingPathComponent(result.filename)
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if !FileManager.default.fileExists(atPath: url.path) { try result.png.write(to: url) }
+                if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
             } catch {
                 showError("Couldn’t preview the screenshot", error.localizedDescription)
                 return
@@ -818,10 +827,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         resizePreview()
     }
 
-    private func copyToClipboard(_ png: Data) throws {
+    private func copyToClipboard(_ data: Data, type: NSPasteboard.PasteboardType) throws {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        guard pasteboard.setData(png, forType: .png) else { throw CaptureError.clipboard }
+        guard pasteboard.setData(data, forType: type) else { throw CaptureError.clipboard }
     }
 
     @objc func showSettings() {

@@ -1,0 +1,107 @@
+import AVFoundation
+import XCTest
+@testable import CleanshotZ
+
+final class CompressionTests: XCTestCase {
+    /// Noise doesn't compress well, so it gives a large PNG to shrink.
+    private func noisyPNG(width: Int = 400, height: Int = 300) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        var generator = SystemRandomNumberGenerator()
+        for y in stride(from: 0, to: height, by: 2) {
+            for x in stride(from: 0, to: width, by: 2) {
+                context.setFillColor(CGColor(red: .random(in: 0...1, using: &generator), green: .random(in: 0...1, using: &generator),
+                                             blue: .random(in: 0...1, using: &generator), alpha: 1))
+                context.fill(CGRect(x: x, y: y, width: 2, height: 2))
+            }
+        }
+        return try CaptureResult(XCTUnwrap(context.makeImage())).data
+    }
+
+    func testImageCompressionReachesTargetAsJPEG() throws {
+        let png = try noisyPNG()
+        let jpeg = try Compressor.compressImage(png, reduction: 0.5)
+        XCTAssertLessThanOrEqual(Double(jpeg.count), Double(png.count) * 0.5)
+        XCTAssertEqual(Array(jpeg.prefix(2)), [0xFF, 0xD8])
+        XCTAssertNoThrow(try CaptureResult(data: jpeg, type: .jpeg, filename: "x.jpg"))
+    }
+
+    func testVideoCompressionWritesSmallerPlayableFile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("in.mp4"), output = folder.appendingPathComponent("out.mp4")
+        try await writeNoiseVideo(to: source)
+
+        try await Compressor.compressVideo(from: source, to: output, reduction: 0.6)
+
+        let before = try XCTUnwrap(source.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let after = try XCTUnwrap(output.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        XCTAssertLessThan(after, before)
+        let duration = try await AVURLAsset(url: output).load(.duration).seconds
+        XCTAssertEqual(duration, 1, accuracy: 0.2)
+    }
+
+    func testVideoExportTrimsAndHalvesResolution() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("in.mp4"), output = folder.appendingPathComponent("out.mp4")
+        try await writeNoiseVideo(to: source)
+
+        var options = Compressor.VideoOptions()
+        options.halfResolution = true
+        options.timeRange = CMTimeRange(start: CMTime(value: 1, timescale: 4), end: CMTime(value: 3, timescale: 4))
+        try await Compressor.exportVideo(from: source, to: output, options: options)
+
+        let asset = AVURLAsset(url: output)
+        let duration = try await asset.load(.duration).seconds
+        XCTAssertEqual(duration, 0.5, accuracy: 0.1)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let size = try await track.load(.naturalSize)
+        XCTAssertEqual(size.width, 160)
+        XCTAssertEqual(size.height, 120)
+    }
+
+    @MainActor
+    func testAnnotationExportUsesJPEGWhenCompressing() throws {
+        let source = try XCTUnwrap(NSImage(data: noisyPNG())?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let document = AnnotationDocument(image: source, reduction: 0.5)
+        XCTAssertEqual(try XCTUnwrap(document.export()).type, .png)
+        document.compresses = true
+        let export = try XCTUnwrap(document.export())
+        XCTAssertEqual(export.type, .jpeg)
+        XCTAssertTrue(export.filename.hasSuffix(".jpg"))
+    }
+
+    private func writeNoiseVideo(to url: URL) async throws {
+        let width = 320, height = 240
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 8_000_000],
+        ])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<30 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer)
+            let pixels = try XCTUnwrap(buffer)
+            CVPixelBufferLockBaseAddress(pixels, [])
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)
+            for i in 0..<(CVPixelBufferGetBytesPerRow(pixels) * height) { base[i] = .random(in: 0...255) }
+            CVPixelBufferUnlockBaseAddress(pixels, [])
+            adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+    }
+}

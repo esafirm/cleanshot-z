@@ -7,6 +7,7 @@ struct VideoPreview {
     let thumbnail: NSImage?
     let duration: TimeInterval?
     let isPlayable: Bool
+    let fileSize: Int?
 
     @MainActor
     static func load(_ url: URL) async -> Self {
@@ -19,7 +20,8 @@ struct VideoPreview {
         let frame = try? await generator.image(at: .zero).image
         return Self(url: url, thumbnail: frame.map { NSImage(cgImage: $0, size: .zero) },
                     duration: duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
-                    isPlayable: playable)
+                    isPlayable: playable,
+                    fileSize: try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
     }
 
     var durationLabel: String? {

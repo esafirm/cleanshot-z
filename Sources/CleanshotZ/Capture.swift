@@ -19,10 +19,14 @@ enum CaptureError: LocalizedError {
 
 struct CaptureResult: Identifiable {
     let id = UUID()
-    let png: Data
+    /// Encoded image: PNG from a capture, JPEG after compression.
+    let data: Data
+    let type: UTType
     let image: NSImage
     let size: CGSize
     let filename: String
+
+    var pasteboardType: NSPasteboard.PasteboardType { .init(type.identifier) }
 
     init(_ pixels: CGImage) throws {
         let data = NSMutableData()
@@ -35,16 +39,21 @@ struct CaptureResult: Identifiable {
     }
 
     init(png: Data) throws {
-        guard let image = NSImage(data: png), let source = CGImageSourceCreateWithData(png as CFData, nil),
+        try self.init(data: png, type: .png, filename: captureFilename("Screenshot", extension: "png"))
+    }
+
+    init(data: Data, type: UTType, filename: String) throws {
+        guard let image = NSImage(data: data), let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else {
             throw CaptureError.emptyImage
         }
-        self.png = png
+        self.data = data
+        self.type = type
         self.image = image
         size = CGSize(width: width, height: height)
-        filename = captureFilename("Screenshot", extension: "png")
+        self.filename = filename
     }
 }
 

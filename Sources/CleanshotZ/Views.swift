@@ -362,6 +362,22 @@ struct SettingsView: View {
                 Toggle("Highlight clicks", isOn: $app.showsClicks)
                     .disabled(!app.showsCursor)
             }
+            Section {
+                LabeledContent("Default size reduction") {
+                    Text(verbatim: "\(Int((app.compressionReduction * 100).rounded()))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Slider(value: app.snappedReduction, in: 0.1...0.9)
+                        .frame(width: 160)
+                        .labelsHidden()
+                }
+            } header: {
+                Text("Compression")
+            } footer: {
+                Text("Starting point for the Compress option in Annotate. Compression is applied when you export, and the original capture is kept.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Video") {
                 LabeledContent("Format", value: "MP4 (H.264)")
                 LabeledContent("Frame rate", value: "30 fps")
@@ -538,6 +554,8 @@ struct PreviewView: View {
                 HStack {
                     cornerButton("Remove from Quick Preview", symbol: "trash", action: app.removeCurrentPreview)
                     Spacer()
+                    if app.items.count > 1 { pager }
+                    Spacer()
                     cornerButton(app.bindings[.dismiss].map { "Hide Quick Preview (\($0.glyphs))" } ?? "Hide Quick Preview",
                                  symbol: "xmark", action: app.hidePreview)
                 }
@@ -548,23 +566,31 @@ struct PreviewView: View {
                                      symbol: "pencil", action: { app.usePreview(.annotate) })
                     }
                     cornerButton("Quick Look (Space)", symbol: "eye", action: app.quickLook)
+                    Spacer(minLength: 4)
                     infoBadge
-                    Spacer()
-                    if app.items.count > 1 { pager }
                 }
             }
             .padding(8)
         }
     }
 
+    private var currentBytes: Int? {
+        switch app.currentItem {
+        case let .screenshot(result): result.data.count
+        case let .recording(video): video.fileSize
+        case nil: nil
+        }
+    }
+
     private var infoBadge: some View {
-        let text: String
+        var text: String
         switch app.currentItem {
         case let .screenshot(result): text = "\(Int(result.size.width)) × \(Int(result.size.height))"
         case let .recording(video): text = video.durationLabel ?? "MP4"
         case nil: text = ""
         }
-        return Text(text)
+        if let bytes = currentBytes { text += "  ·  " + Compressor.formatSize(bytes) }
+        return Text(verbatim: text)
             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.85))
             .padding(.horizontal, 4)
@@ -675,8 +701,8 @@ private final class DragImageView: NSImageView, NSDraggingSource {
 
     override func mouseDragged(with event: NSEvent) {
         guard let result else { return }
-        let exporter = ScreenshotPromise(data: result.png, filename: result.filename)
-        let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: exporter)
+        let exporter = ScreenshotPromise(data: result.data, filename: result.filename)
+        let provider = NSFilePromiseProvider(fileType: result.type.identifier, delegate: exporter)
         provider.userInfo = exporter
         let item = NSDraggingItem(pasteboardWriter: provider)
         item.setDraggingFrame(bounds, contents: result.image)
@@ -705,5 +731,82 @@ final class ScreenshotPromise: NSObject, NSFilePromiseProviderDelegate {
         } catch {
             completionHandler(error)
         }
+    }
+}
+
+
+// MARK: - Export compression
+
+/// Export setting shared by Annotate and the video editor. Off exports at full quality.
+struct CompressionControl: View {
+    @Binding var enabled: Bool
+    @Binding var reduction: Double
+    /// Size of the export without compression, when known, to estimate the result.
+    var originalBytes: Int?
+    let note: String
+    @State private var showsOptions = false
+
+    private let presets: [(String, Double)] = [("Light", 0.25), ("Medium", 0.5), ("Strong", 0.75)]
+    private var percent: Int { Int((reduction * 100).rounded()) }
+
+    var body: some View {
+        Button {
+            showsOptions.toggle()
+        } label: {
+            Label(enabled ? "Compressed −\(percent)%" : "Full quality", systemImage: "arrow.down.right.and.arrow.up.left")
+                .monospacedDigit()
+        }
+        .help("Export compression")
+        .popover(isPresented: $showsOptions, arrowEdge: .top) { options }
+    }
+
+    private var snapped: Binding<Double> {
+        Binding(get: { reduction }, set: { reduction = ($0 * 20).rounded() / 20 })
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $enabled) {
+                Text("Compress on export").font(.headline)
+            }
+            .toggleStyle(.switch)
+            Group {
+                HStack {
+                    Picker("Preset", selection: snapped) {
+                        ForEach(presets, id: \.1) { Text($0.0).tag($0.1) }
+                        if !presets.contains(where: { $0.1 == reduction }) {
+                            Text("Custom").tag(reduction)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text(verbatim: "−\(percent)%")
+                        .font(.system(.body, design: .rounded).weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 48, alignment: .trailing)
+                }
+                Slider(value: snapped, in: 0.1...0.9) {
+                    Text("Reduce size by")
+                } minimumValueLabel: {
+                    Text("10%").font(.caption2)
+                } maximumValueLabel: {
+                    Text("90%").font(.caption2)
+                }
+                .labelsHidden()
+                if let originalBytes {
+                    Text("About \(Compressor.formatSize(Int(Double(originalBytes) * (1 - reduction)))) instead of \(Compressor.formatSize(originalBytes))")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.45)
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 300)
     }
 }
