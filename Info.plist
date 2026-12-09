@@ -8,6 +8,8 @@
     <string>Cleanshot Z</string>
     <key>CFBundleExecutable</key>
     <string>CleanshotZ</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.framemark.capture</string>
     <key>CFBundleName</key>
