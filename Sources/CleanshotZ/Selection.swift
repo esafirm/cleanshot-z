@@ -240,8 +240,12 @@ final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.27).setFill()
         shade.fill()
 
+        if mode == .area, start == nil, screen.frame.contains(pointer) {
+            drawCrosshair(at: CGPoint(x: pointer.x - screen.frame.minX, y: screen.frame.maxY - pointer.y))
+        }
+
         if !rect.isEmpty {
-            NSColor(red: 0.55, green: 0.90, blue: 0.78, alpha: 1).setStroke()
+            NSColor.white.withAlphaComponent(0.95).setStroke()
             let outline = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
             outline.lineWidth = 1
             outline.stroke()
@@ -277,8 +281,39 @@ final class SelectionView: NSView {
         let width = size.width + 20
         let x = min(max(center - width / 2, 4), bounds.maxX - width - 4)
         let plate = CGRect(x: x, y: top, width: width, height: size.height + 10)
-        NSColor(calibratedRed: 0.06, green: 0.13, blue: 0.11, alpha: 0.95).setFill()
-        NSBezierPath(roundedRect: plate, xRadius: 6, yRadius: 6).fill()
+        NSColor.black.withAlphaComponent(0.78).setFill()
+        NSBezierPath(roundedRect: plate, xRadius: 8, yRadius: 8).fill()
+        NSColor.white.withAlphaComponent(0.15).setStroke()
+        NSBezierPath(roundedRect: plate.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.5, yRadius: 7.5).stroke()
         label.draw(at: CGPoint(x: x + 10, y: top + 5))
+    }
+
+    /// Thin full-screen guides through the pointer, with its position in pixels.
+    private func drawCrosshair(at point: CGPoint) {
+        let lines = NSBezierPath()
+        lines.move(to: CGPoint(x: bounds.minX, y: point.y.rounded() + 0.5))
+        lines.line(to: CGPoint(x: bounds.maxX, y: point.y.rounded() + 0.5))
+        lines.move(to: CGPoint(x: point.x.rounded() + 0.5, y: bounds.minY))
+        lines.line(to: CGPoint(x: point.x.rounded() + 0.5, y: bounds.maxY))
+        lines.lineWidth = 1
+        NSColor.black.withAlphaComponent(0.35).setStroke()
+        lines.stroke()
+        NSColor.white.withAlphaComponent(0.55).setStroke()
+        lines.setLineDash([4, 4], count: 2, phase: 0)
+        lines.stroke()
+
+        let scale = screen.backingScaleFactor
+        let label = NSAttributedString(string: "\(Int(point.x * scale))\n\(Int(point.y * scale))", attributes: [
+            .foregroundColor: NSColor.white,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+        ])
+        let size = label.size()
+        var origin = CGPoint(x: point.x + 10, y: point.y + 10)
+        if origin.x + size.width + 10 > bounds.maxX { origin.x = point.x - size.width - 18 }
+        if origin.y + size.height + 6 > bounds.maxY { origin.y = point.y - size.height - 14 }
+        let plate = CGRect(origin: origin, size: CGSize(width: size.width + 8, height: size.height + 4))
+        NSColor.black.withAlphaComponent(0.7).setFill()
+        NSBezierPath(roundedRect: plate, xRadius: 4, yRadius: 4).fill()
+        label.draw(at: CGPoint(x: origin.x + 4, y: origin.y + 2))
     }
 }

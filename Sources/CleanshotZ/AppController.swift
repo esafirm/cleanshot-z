@@ -40,6 +40,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var settingsWindow: NSWindow?
     private var picker: CapturePanel?
     private var preview: CapturePanel?
+    private var recordingControls: CapturePanel?
+    private var recordingScreen: NSScreen?
     private var selection: Selection?
     private var screenshotSelection: Task<Void, Never>?
     private var recording: Recording?
@@ -49,6 +51,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     var currentItem: PreviewItem? { items.indices.contains(itemIndex) ? items[itemIndex] : nil }
     var isRecording: Bool { recording != nil }
+    /// Keeps the Quick Preview hover controls visible, used for demo screenshots.
+    var alwaysShowPreviewControls = false
+    var initialSettingsPage = "General"
+    #if DEBUG
+    var demoElapsed: String?
+    #endif
+
+    var recordingElapsed: String {
+        #if DEBUG
+        if let demoElapsed { return demoElapsed }
+        #endif
+        let elapsed = recording.flatMap { $0.startedAt?.duration(to: .now) } ?? .zero
+        return elapsed.formatted(.time(pattern: .minuteSecond))
+    }
 
     override init() {
         outputFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
@@ -67,7 +83,90 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         shortcuts.onPress = { [weak self] action in self?.perform(action) }
         refreshShortcuts()
+        #if DEBUG
+        if let demo = ProcessInfo.processInfo.environment["CLEANSHOTZ_DEMO"] { showDemo(demo) }
+        #endif
     }
+
+    #if DEBUG
+    /// Opens one UI state with sample content so it can be screenshotted, then prints its window number.
+    /// HUD states render in a normal window over a backdrop, since floating panels aren't drawn
+    /// while macOS shows Mission Control or another Space.
+    /// CLEANSHOTZ_DEMO: picker, picker-recording, recording, preview, preview-hover, settings[-<page>].
+    /// CLEANSHOTZ_DEMO_IMAGES: colon-separated PNG paths for the preview states.
+    /// CLEANSHOTZ_DEMO_BACKDROP: image path drawn behind HUD states.
+    private func showDemo(_ demo: String) {
+        let env = ProcessInfo.processInfo.environment
+        let backdrop = env["CLEANSHOTZ_DEMO_BACKDROP"].flatMap { NSImage(contentsOfFile: $0) }
+        switch demo {
+        case "picker", "picker-recording":
+            pickerKind = demo == "picker" ? .screenshot : .recording
+            systemAudio = demo == "picker-recording"
+            showStage(size: CGSize(width: 760, height: 220), backdrop: backdrop) {
+                PickerView(app: self).frame(width: 660, height: 120)
+            }
+        case "recording":
+            demoElapsed = "1:24"
+            recordingPhase = .recording
+            showStage(size: CGSize(width: 480, height: 180), backdrop: backdrop) {
+                RecordingControlsView(app: self).frame(width: 220, height: 84)
+            }
+        case "preview", "preview-hover":
+            alwaysShowPreviewControls = demo == "preview-hover"
+            for path in env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":") ?? [] {
+                if let data = FileManager.default.contents(atPath: String(path)), let result = try? CaptureResult(png: data) {
+                    items.append(.screenshot(result))
+                }
+            }
+            itemIndex = max(0, items.count - 1)
+            let size = previewSize
+            showStage(size: CGSize(width: 640, height: 400), backdrop: backdrop, alignment: .bottomLeading) {
+                PreviewView(app: self).frame(width: size.width, height: size.height).padding(10)
+            }
+        default:
+            if demo.hasPrefix("settings") {
+                initialSettingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init) ?? "General"
+                showSettings()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            for window in NSApp.windows where window.isVisible && window.windowNumber < 1 << 31 {
+                print("DEMO_WINDOW \(window.windowNumber) \(window.title)")
+                // Off-screen render, for when the screen is locked and window capture is unavailable.
+                if let out = env["CLEANSHOTZ_DEMO_OUT"], let view = window.contentView?.superview ?? window.contentView,
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+            }
+            fflush(stdout)
+        }
+    }
+
+    private func showStage<Content: View>(size: CGSize, backdrop: NSImage?, alignment: Alignment = .center,
+                                          @ViewBuilder content: () -> Content) {
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.title = "Demo Stage"
+        window.isReleasedWhenClosed = false
+        let stage = content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .background {
+                if let backdrop {
+                    Image(nsImage: backdrop).resizable().scaledToFill()
+                } else {
+                    LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
+            .clipped()
+        let host = NSHostingView(rootView: stage)
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(size)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+    #endif
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
@@ -168,7 +267,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             RunLoop.main.add(timer, forMode: .common)
             recordingTimer = timer
         }
+        updateRecordingControls()
         refreshMenu()
+    }
+
+    /// Floating stop button and timer, shown at the bottom of the recorded screen.
+    /// Display recordings exclude this app, so it never appears in the video.
+    private func updateRecordingControls() {
+        guard recordingPhase != nil else {
+            recordingControls?.orderOut(nil)
+            recordingControls = nil
+            return
+        }
+        if recordingControls != nil { return }
+        let size = CGSize(width: 220, height: 84)
+        let panel = makePanel(size: size)
+        panel.title = "Recording Controls"
+        panel.hasShadow = false
+        let content = ClickThroughHostingView(rootView: RecordingControlsView(app: self))
+        content.sizingOptions = []
+        panel.contentView = content
+        if let visible = (recordingScreen ?? NSScreen.atPointer)?.visibleFrame {
+            panel.setFrameOrigin(CGPoint(x: visible.midX - size.width / 2, y: visible.minY + 8))
+        }
+        recordingControls = panel
+        panel.orderFrontRegardless()
     }
 
     @objc private func menuCapture(_ sender: NSMenuItem) {
@@ -326,6 +449,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let url = outputFolder.appendingPathComponent(captureFilename("Recording", extension: "mp4"))
         let recording = Recording(url: url)
         self.recording = recording
+        recordingScreen = screen
         recording.onChange = { [weak self] in self?.recordingDidChange() }
         recording.onFinish = { [weak self] result in
             guard let self else { return }
@@ -359,22 +483,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         guard let screen = NSScreen.atPointer else { return }
         pickerKind = kind
-        let width: CGFloat = 363
-        let height: CGFloat = 204
+        // Wide enough for the recording layout. Clicks on the transparent margin pass through.
+        let width: CGFloat = 660
+        let height: CGFloat = 120
         let panel = makePanel(size: CGSize(width: width, height: height))
         panel.title = "Capture Picker"
+        // The SwiftUI panels draw their own shadows, which follow layout changes.
+        panel.hasShadow = false
         let content = ClickThroughHostingView(rootView: PickerView(app: self))
         content.sizingOptions = []
         panel.contentView = content
-        let pointer = NSEvent.mouseLocation
         let visible = screen.visibleFrame
-        let x = min(max(visible.minX + 12, pointer.x - width / 2), visible.maxX - width - 12)
-        let y = min(max(visible.minY + 12, pointer.y - height - 12), visible.maxY - height - 12)
-        panel.setFrameOrigin(CGPoint(x: x, y: y))
+        panel.setFrameOrigin(CGPoint(x: visible.midX - width / 2, y: visible.minY + visible.height * 0.18))
         panel.onKey = { [weak self] event in self?.pickerKey(event) ?? false }
         panel.delegate = self
         picker = panel
+        panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            panel.animator().alphaValue = 1
+        }
     }
 
     private func pickerKey(_ event: NSEvent) -> Bool {
@@ -429,8 +558,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         preview?.makeKey()
     }
 
+    /// The card follows the capture's aspect ratio within limits. 10pt of margin holds the shadow.
+    private var previewSize: CGSize {
+        let pixels: CGSize? = switch currentItem {
+        case let .screenshot(result): result.size
+        case let .recording(video): video.thumbnail?.size
+        case nil: nil
+        }
+        let width: CGFloat = 260
+        let aspect = pixels.map { $0.width > 0 ? $0.height / $0.width : 0.62 } ?? 0.62
+        return CGSize(width: width + 20, height: min(max(width * aspect, 130), 300) + 20)
+    }
+
     private func showPreview(on screen: NSScreen?) {
-        let size = CGSize(width: 280, height: 211)
+        let size = previewSize
         let panel = preview ?? makePanel(size: size)
         if preview == nil {
             let content = ClickThroughHostingView(rootView: PreviewView(app: self))
@@ -438,13 +579,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             content.sizingOptions = []
             panel.contentView = content
             panel.title = "Quick Preview"
+            panel.hasShadow = false
             panel.onKey = { [weak self] in self?.previewKey($0) ?? false }
             preview = panel
         }
-        if let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
-            panel.setFrameOrigin(CGPoint(x: visible.minX + 20, y: visible.minY + 20))
+        guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        let target = CGRect(origin: CGPoint(x: visible.minX + 10, y: visible.minY + 10), size: size)
+        if panel.isVisible {
+            panel.setFrame(target, display: true, animate: true)
+            return
         }
+        // Slide in from the screen edge.
+        panel.setFrame(target.offsetBy(dx: -size.width, dy: 0), display: false)
+        panel.alphaValue = 0
         panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+            panel.animator().alphaValue = 1
+        }
+    }
+
+    private func resizePreview() {
+        guard let preview, preview.isVisible else { return }
+        var frame = preview.frame
+        frame.size = previewSize
+        preview.setFrame(frame, display: true, animate: true)
     }
 
     private func previewKey(_ event: NSEvent) -> Bool {
@@ -501,13 +662,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard currentItem != nil else { return }
         items.remove(at: itemIndex)
         itemIndex = max(0, min(itemIndex, items.count - 1))
-        if items.isEmpty { hidePreview() }
+        if items.isEmpty { hidePreview() } else { resizePreview() }
         refreshMenu()
     }
 
     func movePreview(by step: Int) {
         let next = itemIndex + step
-        if items.indices.contains(next) { itemIndex = next }
+        guard items.indices.contains(next) else { return }
+        itemIndex = next
+        resizePreview()
     }
 
     private func copyToClipboard(_ png: Data) throws {
@@ -522,9 +685,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if let settingsWindow {
             window = settingsWindow
         } else {
-            window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 550, height: 540),
-                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 720, height: 520),
+                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
             window.title = "\(appName) Settings"
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            // An empty toolbar gives the taller titlebar, which seats the window buttons inside the sidebar card.
+            window.toolbar = NSToolbar()
+            window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
             window.delegate = self
             let content = NSHostingView(rootView: SettingsView(app: self))

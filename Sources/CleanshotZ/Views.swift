@@ -6,337 +6,593 @@ final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-private let accent = Color(nsColor: NSColor(name: "CleanshotZAccent") { appearance in
-    appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        ? NSColor(srgbRed: 0.55, green: 0.90, blue: 0.78, alpha: 1)
-        : NSColor(srgbRed: 0.13, green: 0.37, blue: 0.30, alpha: 1)
-})
+// MARK: - HUD building blocks
+
+private let recordRed = Color(red: 1, green: 0.27, blue: 0.23)
+
+private extension View {
+    /// Neutral dark glass used by every on-screen control: graphite fill over a blur,
+    /// a light top edge, a dark outer hairline and a soft drop shadow.
+    func hudPanel(radius: CGFloat = 20) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background {
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(Color(white: 0.12).opacity(0.8)))
+        }
+        .overlay {
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.05)],
+                                              startPoint: .top, endPoint: .bottom))
+                .allowsHitTesting(false)
+        }
+        .overlay { shape.stroke(.black.opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
+    }
+}
+
+private struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+private struct HUDButton: View {
+    let title: String
+    let symbol: String
+    var selected = false
+    var tint: Color = .white
+    var selectedFill: Color = .white.opacity(0.16)
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(tint)
+                    .frame(height: 24)
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white.opacity(hovering || selected ? 1 : 0.82))
+            .frame(width: 78, height: 62)
+            .background {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(selected ? selectedFill : .white.opacity(hovering ? 0.09 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct HUDDivider: View {
+    var body: some View {
+        Rectangle().fill(.white.opacity(0.13)).frame(width: 1, height: 36).padding(.horizontal, 6)
+    }
+}
+
+// MARK: - Capture picker (All-In-One bar)
 
 struct PickerView: View {
     @ObservedObject var app: AppController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Capture", systemImage: "viewfinder")
-                    .font(.headline)
-                    .foregroundStyle(accent)
-                Spacer()
-                Button("Close", systemImage: "xmark", action: app.closePicker)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Close picker (Esc)")
-            }
-            Picker("Capture type", selection: $app.pickerKind) {
-                ForEach(CaptureKind.allCases) { kind in
-                    Text(kind.rawValue).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .help("S for Screenshot, R for Recording")
-
-            if app.pickerKind == .recording, let phase = app.recordingPhase {
-                HStack {
-                    Label(phase == .stopping ? "Saving recording…" : "Recording in progress",
-                          systemImage: "record.circle.fill")
-                        .foregroundStyle(phase == .stopping ? Color.secondary : Color.red)
-                    Spacer()
-                    Button(phase == .starting ? "Cancel" : "Stop Recording", action: app.stopRecording)
-                        .disabled(phase == .stopping)
-                }
-                .frame(height: 66)
+        Group {
+            if app.pickerKind == .recording, app.recordingPhase != nil {
+                RecordingControlsView(app: app)
             } else {
-                captureButtons
+                bar
             }
-
-            HStack {
-                if app.pickerKind == .recording, app.recordingPhase == nil {
-                    Toggle("Include system audio", isOn: $app.systemAudio)
-                        .toggleStyle(.checkbox)
-                }
-                Spacer()
-                Text("S  Screenshot   R  Recording")
-                    .monospaced()
-                    .foregroundStyle(.secondary)
-            }
-            .font(.caption)
         }
-        .padding(15)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.13)).allowsHitTesting(false) }
-        .tint(accent)
+        .environment(\.colorScheme, .dark)
+        .animation(.snappy(duration: 0.22), value: app.pickerKind)
     }
 
-    private var captureButtons: some View {
-        HStack(spacing: 8) {
+    private var isRecording: Bool { app.pickerKind == .recording }
+
+    private var bar: some View {
+        HStack(spacing: 2) {
             ForEach(Array(Action.captureSources.enumerated()), id: \.element) { index, action in
-                let name = action == .fullscreen ? "Display" : action == .window ? "Window" : "Area"
-                Button {
+                let name = action == .fullscreen ? "Fullscreen" : action == .window ? "Window" : "Area"
+                let symbol = action == .fullscreen ? "display" : action == .window ? "macwindow" : "viewfinder"
+                HUDButton(title: name, symbol: symbol, tint: isRecording ? recordRed : .white) {
                     app.selectCaptureSource(action)
-                } label: {
-                    VStack(spacing: 7) {
-                        HStack(spacing: 0) {
-                            Image(systemName: action.symbol)
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(accent)
-                            Spacer()
-                            Text(String(index + 1)).modifier(KeyHint())
-                        }
-                        Text(name)
-                            .font(.callout.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 61)
                 }
-                .buttonStyle(.bordered)
-                .accessibilityLabel((app.pickerKind == .recording ? "Record " : "Capture ") + name)
-                .help("Press \(index + 1)")
+                .accessibilityLabel((isRecording ? "Record " : "Capture ") + name)
+                .help("\(isRecording ? "Record" : "Capture") \(name.lowercased()) (\(index + 1))")
             }
+            HUDDivider()
+            HUDButton(title: "Recording", symbol: isRecording ? "video.fill" : "video", selected: isRecording,
+                      tint: isRecording ? recordRed : .white, selectedFill: recordRed.opacity(0.2)) {
+                app.pickerKind = isRecording ? .screenshot : .recording
+            }
+            .help(isRecording ? "Back to screenshots (S)" : "Record the screen (R)")
+            if isRecording {
+                HUDButton(title: "Audio", symbol: app.systemAudio ? "speaker.wave.2.fill" : "speaker.slash",
+                          selected: app.systemAudio) {
+                    app.systemAudio.toggle()
+                }
+                .accessibilityLabel("Include system audio")
+                .accessibilityValue(app.systemAudio ? "On" : "Off")
+                .help(app.systemAudio ? "System audio is recorded" : "System audio is off")
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
+        }
+        .padding(7)
+        .hudPanel()
+    }
+}
+
+// MARK: - Recording controls
+
+struct RecordingControlsView: View {
+    @ObservedObject var app: AppController
+
+    var body: some View {
+        let phase = app.recordingPhase
+        let color = phase == .recording ? recordRed : Color.white.opacity(0.7)
+        Button(action: app.stopRecording) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().strokeBorder(color, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: 8, height: 8)
+                }
+                .frame(width: 22, height: 22)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(label(for: phase))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(color)
+                        .contentTransition(.numericText())
+                }
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .disabled(phase == .stopping)
+        .hudPanel(radius: 22)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
+        .accessibilityLabel(phase == .starting ? "Cancel recording" : "Stop recording")
+        .help(phase == .starting ? "Cancel recording" : "Stop recording")
+    }
+
+    private func label(for phase: Recording.Phase?) -> String {
+        switch phase {
+        case .starting: "Starting…"
+        case .stopping: "Saving…"
+        default: app.recordingElapsed
         }
     }
 }
 
-private struct KeyHint: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.caption2.monospaced().weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-            .accessibilityHidden(true)
+// MARK: - Settings
+
+private enum SettingsPage: String, CaseIterable, Identifiable {
+    case general = "General"
+    case shortcuts = "Shortcuts"
+    case recording = "Screen Recording"
+
+    var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .shortcuts: "command"
+        case .recording: "video.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .general: .gray
+        case .shortcuts: Color(red: 0.35, green: 0.38, blue: 0.45)
+        case .recording: .red
+        }
+    }
+}
+
+private struct SettingsIcon: View {
+    let page: SettingsPage
+
+    var body: some View {
+        Image(systemName: page.symbol)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background(page.color.gradient, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 0.5, y: 0.5)
     }
 }
 
 struct SettingsView: View {
     @ObservedObject var app: AppController
-    @State private var settingsTab = 0
+    @State private var page: SettingsPage
+
+    init(app: AppController) {
+        self.app = app
+        _page = State(initialValue: SettingsPage(rawValue: app.initialSettingsPage) ?? .general)
+    }
 
     var body: some View {
-        TabView(selection: $settingsTab) {
-            shortcuts
-                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
-                .tag(0)
-            saveAndRecord
-                .tabItem { Label("Saving & Recording", systemImage: "folder") }
-                .tag(1)
+        HStack(spacing: 0) {
+            sidebar
+            VStack(alignment: .leading, spacing: 0) {
+                Text(page.rawValue)
+                    .font(.system(size: 15, weight: .semibold))
+                    .padding(.horizontal, 22)
+                    .frame(height: 52)
+                Group {
+                    switch page {
+                    case .general: general
+                    case .shortcuts: shortcuts
+                    case .recording: recording
+                    }
+                }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .padding(.top, -14)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(14)
-        .tint(accent)
-        .onChange(of: settingsTab) { app.finishEditing() }
+        .ignoresSafeArea()
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: page) { app.finishEditing() }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsPage.allCases) { item in
+                Button {
+                    page = item
+                } label: {
+                    HStack(spacing: 10) {
+                        SettingsIcon(page: item)
+                        Text(item.rawValue).font(.system(size: 13))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 34)
+                    .background {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.primary.opacity(page == item ? 0.08 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(page == item ? .isSelected : [])
+            }
+            Spacer()
+        }
+        .padding(.top, 56)
+        .padding(.horizontal, 10)
+        .frame(width: 210)
+        .frame(maxHeight: .infinity)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.07))
+                }
+        }
+        .padding(8)
+    }
+
+    private var general: some View {
+        Form {
+            Section {
+                LabeledContent("Export location") {
+                    Label { Text(app.outputFolder.lastPathComponent).foregroundStyle(.secondary) } icon: {
+                        Image(systemName: "folder.fill").foregroundStyle(.blue)
+                    }
+                    .help(app.outputFolder.path(percentEncoded: false))
+                    Button("Choose…", action: app.chooseFolder)
+                }
+            } header: {
+                Text("Export")
+            } footer: {
+                Text("Screenshots saved from Quick Preview and all recordings go to this folder.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Quick Preview") {
+                LabeledContent("Position", value: "Bottom left")
+                LabeledContent("Navigate captures", value: "← →")
+                LabeledContent("Keep open after copying", value: "Hold ⌥")
+            }
+        }
+    }
+
+    private var recording: some View {
+        Form {
+            Section("Audio") {
+                Toggle("Record system audio", isOn: $app.systemAudio)
+            }
+            Section("Video") {
+                LabeledContent("Format", value: "MP4 (H.264)")
+                LabeledContent("Frame rate", value: "30 fps")
+            }
+        }
     }
 
     private var shortcuts: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Keyboard Shortcuts").font(.headline)
-                    Spacer()
-                    Button("Restore Defaults", action: app.resetShortcuts)
-                }
-                shortcutSection("Global", actions: Action.globalActions)
-                Divider()
-                shortcutSection("Quick Preview", actions: Action.previewActions)
-
-                if !app.unavailable.isEmpty {
-                    Label("Unavailable shortcuts may be in use by macOS or another app. To use ⌘⇧3, ⌘⇧4, or ⌘⇧5, turn off the matching shortcuts in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.", systemImage: "exclamationmark.circle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        Form {
+            if !app.unavailable.isEmpty {
+                Section {
+                    Label("Some shortcuts are in use by macOS or another app. To use ⌘⇧3, ⌘⇧4, or ⌘⇧5, turn off the matching shortcuts in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
                     Button("Retry Shortcuts", action: app.refreshShortcuts)
                 }
             }
-            .padding(14)
-        }
-    }
-
-    private var saveAndRecord: some View {
-        Form {
-            Section("Saving") {
-                LabeledContent("Capture folder") {
-                    Text(app.outputFolder.path(percentEncoded: false))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(.secondary)
-                    Button("Choose…", action: app.chooseFolder)
+            shortcutSection("General", actions: [.picker, .record, .showPreview])
+            shortcutSection("Screenshots", actions: [.area, .window, .fullscreen])
+            shortcutSection("Quick Preview", actions: Action.previewActions)
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Restore Defaults", action: app.resetShortcuts)
                 }
             }
-            Section("Recording") {
-                Toggle("Include system audio", isOn: $app.systemAudio)
-                LabeledContent("Video format", value: "MP4")
-            }
         }
-        .formStyle(.grouped)
     }
 
     private func shortcutSection(_ title: String, actions: [Action]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 5)
+        Section(title) {
             ForEach(actions) { action in
-                HStack {
-                    Label(action.title, systemImage: action.symbol)
-                        .labelStyle(.titleAndIcon)
-                    Spacer()
-                    if app.unavailable.contains(action) {
-                        Image(systemName: "exclamationmark.circle")
-                            .foregroundStyle(.orange)
-                            .accessibilityLabel("Shortcut unavailable")
+                LabeledContent {
+                    shortcutWell(action)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(action.title)
+                        if app.unavailable.contains(action) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .help("In use by macOS or another app")
+                                .accessibilityLabel("Shortcut unavailable")
+                        }
                     }
-                    Button {
-                        app.recordShortcut(action)
-                    } label: {
-                        Text(app.editingShortcut == action ? "Press keys…" : app.bindings[action]?.glyphs ?? "Set Shortcut")
-                            .monospaced()
-                            .frame(minWidth: 100)
-                    }
-                    .accessibilityLabel("Change shortcut for \(action.title)")
-                    .accessibilityValue(app.bindings[action]?.glyphs ?? "Unassigned")
                     if app.editingShortcut == action {
-                        Button("Cancel shortcut edit", systemImage: "escape", action: app.finishEditing)
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .help("Cancel (Esc)")
-                    } else {
-                        Button("Clear shortcut", systemImage: "xmark.circle") { app.clearShortcut(action) }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .disabled(app.bindings[action] == nil)
-                            .help("Clear shortcut for \(action.title)")
+                        Text(app.shortcutMessage.isEmpty ? "Press a new shortcut, or Esc to cancel." : app.shortcutMessage)
+                            .foregroundStyle(app.shortcutMessage.isEmpty ? Color.secondary : Color.orange)
                     }
-                }
-                .padding(.vertical, 4)
-                if app.editingShortcut == action {
-                    Text(app.shortcutMessage.isEmpty ? "Press a new shortcut or Esc to cancel." : app.shortcutMessage)
-                        .font(.callout)
-                        .foregroundStyle(app.shortcutMessage.isEmpty ? Color.secondary : Color.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, 4)
                 }
             }
         }
     }
+
+    private func shortcutWell(_ action: Action) -> some View {
+        let editing = app.editingShortcut == action
+        let glyphs = app.bindings[action]?.glyphs
+        return HStack(spacing: 6) {
+            Button {
+                app.recordShortcut(action)
+            } label: {
+                Text(editing ? "Press keys…" : glyphs ?? "Record Shortcut")
+                    .font(.system(size: 12, weight: glyphs != nil && !editing ? .semibold : .regular))
+                    .foregroundStyle(glyphs == nil || editing ? .secondary : .primary)
+                    .frame(width: 136, height: 24)
+                    .background {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(glyphs != nil && !editing ? Color(nsColor: .controlBackgroundColor) : Color.primary.opacity(0.05))
+                            .shadow(color: .black.opacity(glyphs != nil && !editing ? 0.12 : 0), radius: 0.5, y: 0.5)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(editing ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: editing ? 2 : 1)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Change shortcut for \(action.title)")
+            .accessibilityValue(glyphs ?? "Unassigned")
+
+            Button(editing ? "Cancel shortcut edit" : "Clear shortcut", systemImage: "xmark.circle.fill") {
+                if editing { app.finishEditing() } else { app.clearShortcut(action) }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.tertiary)
+            .opacity(editing || glyphs != nil ? 1 : 0)
+            .disabled(!editing && glyphs == nil)
+            .help(editing ? "Cancel (Esc)" : "Clear shortcut for \(action.title)")
+        }
+    }
 }
+
+// MARK: - Quick Preview overlay
 
 struct PreviewView: View {
     @ObservedObject var app: AppController
+    @State private var hovering = false
+
+    private var showsControls: Bool { hovering || app.alwaysShowPreviewControls }
 
     var body: some View {
-        VStack(spacing: 8) {
-            header
-            switch app.currentItem {
-            case let .screenshot(result):
-                DragImage(result: result)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 130)
-                    .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                    .accessibilityLabel("Screenshot, \(Int(result.size.width)) by \(Int(result.size.height)) pixels")
-                HStack {
-                    Text("\(Int(result.size.width)) × \(Int(result.size.height))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    previewButton("Copy", action: .copy) {
-                        app.usePreview(.copy, keep: NSEvent.modifierFlags.contains(.option))
-                    }
-                    previewButton("Save", action: .save) { app.usePreview(.save) }
-                }
-            case let .recording(video):
-                videoThumbnail(video)
-                HStack {
-                    Text(video.durationLabel ?? "MP4").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Spacer()
-                    previewButton("Finder", action: .save) { app.usePreview(.save) }
-                    previewButton("Play", action: .copy) { app.usePreview(.copy) }.disabled(!video.isPlayable)
-                }
-            case nil:
-                EmptyView()
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) }
-        .tint(accent)
-        .contextMenu {
-            Button("Remove from Quick Preview", action: app.removeCurrentPreview)
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Button("Hide Quick Preview", systemImage: "xmark", action: app.hidePreview)
-                .labelStyle(.iconOnly)
-                .help(app.bindings[.dismiss].map { "Hide Quick Preview (\($0.glyphs))" } ?? "Hide Quick Preview")
-            if case .recording = app.currentItem {
-                Text("Recording").font(.callout.weight(.semibold))
-            } else {
-                Text("Screenshot").font(.callout.weight(.semibold))
-            }
-            Spacer()
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        ZStack {
+            // Older captures peek out above the card, like a stack.
             if app.items.count > 1 {
-                Button("Previous capture", systemImage: "chevron.left") { app.movePreview(by: -1) }
-                    .labelStyle(.iconOnly)
-                    .disabled(app.itemIndex == 0)
-                Text("\(app.itemIndex + 1) of \(app.items.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Button("Next capture", systemImage: "chevron.right") { app.movePreview(by: 1) }
-                    .labelStyle(.iconOnly)
-                    .disabled(app.itemIndex + 1 == app.items.count)
+                shape.fill(Color(white: 0.22))
+                    .overlay { shape.strokeBorder(.white.opacity(0.12)) }
+                    .scaleEffect(x: 0.92, y: 1, anchor: .top)
+                    .offset(y: -5)
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
             }
-        }
-        .buttonStyle(.borderless)
-    }
-
-    private func videoThumbnail(_ video: VideoPreview) -> some View {
-        Button {
-            app.usePreview(.copy)
-        } label: {
             ZStack {
-                if let thumbnail = video.thumbnail {
-                    Image(nsImage: thumbnail).resizable().scaledToFit()
-                }
-                if video.isPlayable {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(.black.opacity(0.7), in: Circle())
-                } else {
-                    Label("Playback unavailable", systemImage: "exclamationmark.circle")
-                        .font(.callout)
+                Color(white: 0.08)
+                thumbnail
+                if showsControls {
+                    controls.transition(.opacity)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 130)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.16)).allowsHitTesting(false) }
+            .overlay { shape.stroke(.black.opacity(0.3), lineWidth: 0.5).allowsHitTesting(false) }
+            .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
         }
-        .buttonStyle(.plain)
-        .disabled(!video.isPlayable)
-        .accessibilityLabel("Play recording")
+        .padding(10)
+        .environment(\.colorScheme, .dark)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.16), value: showsControls)
+        .contextMenu { contextMenu }
     }
 
-    private func previewButton(_ title: String, action: Action, handler: @escaping () -> Void) -> some View {
-        Button(action: handler) {
-            HStack(spacing: 4) {
-                Text(title).fixedSize()
-                if let shortcut = app.bindings[action] {
-                    Text(shortcut.glyphs)
-                        .modifier(KeyHint())
-                        .lineLimit(1)
-                        .frame(maxWidth: 49)
+    @ViewBuilder
+    private var thumbnail: some View {
+        switch app.currentItem {
+        case let .screenshot(result):
+            DragImage(result: result)
+                .accessibilityLabel("Screenshot, \(Int(result.size.width)) by \(Int(result.size.height)) pixels. Drag to share.")
+        case let .recording(video):
+            ZStack {
+                if let image = video.thumbnail {
+                    Image(nsImage: image).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
+                }
+                if !showsControls, video.isPlayable {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.black.opacity(0.45), in: Circle())
                 }
             }
+        case nil:
+            EmptyView()
         }
+    }
+
+    private var controls: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial).opacity(0.85)
+                .overlay(Color.black.opacity(0.25))
+                .allowsHitTesting(false)
+            VStack(spacing: 8) {
+                switch app.currentItem {
+                case .screenshot:
+                    pill("Copy", action: .copy) { app.usePreview(.copy, keep: NSEvent.modifierFlags.contains(.option)) }
+                    pill("Save", action: .save) { app.usePreview(.save) }
+                case let .recording(video):
+                    pill("Play", action: .copy) { app.usePreview(.copy) }.disabled(!video.isPlayable)
+                    pill("Show in Finder", action: .save) { app.usePreview(.save) }
+                case nil:
+                    EmptyView()
+                }
+            }
+            VStack {
+                HStack {
+                    cornerButton("Remove from Quick Preview", symbol: "trash", action: app.removeCurrentPreview)
+                    Spacer()
+                    cornerButton(app.bindings[.dismiss].map { "Hide Quick Preview (\($0.glyphs))" } ?? "Hide Quick Preview",
+                                 symbol: "xmark", action: app.hidePreview)
+                }
+                Spacer()
+                HStack {
+                    infoBadge
+                    Spacer()
+                    if app.items.count > 1 { pager }
+                }
+            }
+            .padding(8)
+        }
+    }
+
+    private var infoBadge: some View {
+        let text: String
+        switch app.currentItem {
+        case let .screenshot(result): text = "\(Int(result.size.width)) × \(Int(result.size.height))"
+        case let .recording(video): text = video.durationLabel ?? "MP4"
+        case nil: text = ""
+        }
+        return Text(text)
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 4)
+            .allowsHitTesting(false)
+    }
+
+    private var pager: some View {
+        HStack(spacing: 4) {
+            Button("Previous capture", systemImage: "chevron.left") { app.movePreview(by: -1) }
+                .disabled(app.itemIndex == 0)
+            Text("\(app.itemIndex + 1) of \(app.items.count)")
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            Button("Next capture", systemImage: "chevron.right") { app.movePreview(by: 1) }
+                .disabled(app.itemIndex + 1 == app.items.count)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .font(.system(size: 9.5, weight: .bold))
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 4)
+    }
+
+    private func pill(_ title: String, action: Action, handler: @escaping () -> Void) -> some View {
+        Button(action: handler) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.black.opacity(0.85))
+                .padding(.horizontal, 18)
+                .frame(minWidth: 76)
+                .frame(height: 30)
+                .background(Capsule().fill(.white.opacity(0.92)))
+                .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle())
         .accessibilityLabel(title)
         .help(app.bindings[action].map { "\(title) (\($0.glyphs))" } ?? title)
     }
+
+    private func cornerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(.black.opacity(0.75))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(.white.opacity(0.88)))
+                .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    @ViewBuilder
+    private var contextMenu: some View {
+        switch app.currentItem {
+        case .screenshot:
+            Button("Copy") { app.usePreview(.copy) }
+            Button("Save") { app.usePreview(.save) }
+        case .recording:
+            Button("Play") { app.usePreview(.copy) }
+            Button("Show in Finder") { app.usePreview(.save) }
+        case nil:
+            EmptyView()
+        }
+        Divider()
+        Button("Hide Quick Preview", action: app.hidePreview)
+        Button("Remove from Quick Preview", action: app.removeCurrentPreview)
+    }
 }
+
 
 private struct DragImage: NSViewRepresentable {
     let result: CaptureResult
