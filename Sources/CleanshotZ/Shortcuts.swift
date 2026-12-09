@@ -2,12 +2,12 @@ import AppKit
 import Carbon
 
 enum Action: String, CaseIterable, Codable, Identifiable {
-    case area, fullscreen, window, picker, record, showPreview, copy, save, dismiss
+    case area, fullscreen, window, picker, record, showPreview, copy, save, annotate, dismiss
 
     static let captureActions: [Self] = [.area, .fullscreen, .window, .picker, .record]
     static let captureSources: [Self] = [.area, .window, .fullscreen]
     static let globalActions = captureActions + [.showPreview]
-    static let previewActions: [Self] = [.copy, .save, .dismiss]
+    static let previewActions: [Self] = [.copy, .save, .annotate, .dismiss]
     var id: Self { self }
 
     var title: String {
@@ -20,6 +20,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .showPreview: "Show Quick Preview"
         case .copy: "Copy"
         case .save: "Save"
+        case .annotate: "Annotate"
         case .dismiss: "Hide Quick Preview"
         }
     }
@@ -34,6 +35,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .showPreview: "rectangle.on.rectangle"
         case .copy: "document.on.document"
         case .save: "arrow.down.to.line"
+        case .annotate: "pencil.tip.crop.circle"
         case .dismiss: "xmark"
         }
     }
@@ -51,6 +53,7 @@ struct Shortcut: Codable, Equatable {
         .record: .init(key: 19, modifiers: UInt32(cmdKey | shiftKey), label: "2"),
         .copy: .init(key: 8, modifiers: UInt32(cmdKey), label: "C"),
         .save: .init(key: 1, modifiers: UInt32(cmdKey), label: "S"),
+        .annotate: .init(key: 14, modifiers: UInt32(cmdKey), label: "E"),
         .dismiss: .init(key: 13, modifiers: UInt32(cmdKey), label: "W"),
     ]
 

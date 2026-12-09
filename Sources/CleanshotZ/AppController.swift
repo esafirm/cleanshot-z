@@ -42,6 +42,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var preview: CapturePanel?
     private var recordingControls: CapturePanel?
     private var recordingScreen: NSScreen?
+    private var annotators: [AnnotateWindow] = []
     private var selection: Selection?
     private var screenshotSelection: Task<Void, Never>?
     private var recording: Recording?
@@ -123,6 +124,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showStage(size: CGSize(width: 640, height: 400), backdrop: backdrop, alignment: .bottomLeading) {
                 PreviewView(app: self).frame(width: size.width, height: size.height).padding(10)
             }
+        case "annotate":
+            guard let path = env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":").last,
+                  let data = FileManager.default.contents(atPath: String(path)),
+                  let result = try? CaptureResult(png: data) else { break }
+            items.append(.screenshot(result))
+            annotate(result)
+            guard let document = annotators.last?.document else { break }
+            let red = AnnotationDocument.palette[0], width = document.width
+            for shape: Annotation.Shape in [
+                .rectangle(CGRect(x: 120, y: 120, width: 520, height: 300), filled: false),
+                .arrow(CGPoint(x: 1050, y: 640), CGPoint(x: 680, y: 400)),
+                .text("Ship this", CGPoint(x: 1000, y: 650)),
+                .counter(1, CGPoint(x: 120, y: 120)),
+                .counter(2, CGPoint(x: 1300, y: 300)),
+                .pixelate(CGRect(x: 1180, y: 760, width: 300, height: 160)),
+            ] {
+                document.add(Annotation(shape: shape, color: red, width: width))
+            }
+            document.add(Annotation(shape: .highlighter([CGPoint(x: 160, y: 820), CGPoint(x: 900, y: 820)]),
+                                    color: AnnotationDocument.palette[2], width: width))
+            document.add(Annotation(shape: .ellipse(CGRect(x: 1220, y: 80, width: 260, height: 160)),
+                                    color: AnnotationDocument.palette[5], width: width))
+            document.tool = .arrow
         default:
             if demo.hasPrefix("settings") {
                 initialSettingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init) ?? "General"
@@ -637,6 +661,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             hidePreview()
             return
         }
+        if action == .annotate {
+            if case let .screenshot(result) = currentItem { annotate(result) }
+            return
+        }
         do {
             switch (action, currentItem) {
             case let (.copy, .screenshot(result)): try copyToClipboard(result.png)
@@ -652,6 +680,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showError(action == .save ? "Couldn’t save the screenshot" : "Couldn’t copy the screenshot",
                       error.localizedDescription)
         }
+    }
+
+    /// Opens Annotate for a Quick Preview screenshot. Copying or saving there consumes the capture,
+    /// like the same actions in Quick Preview. Closing keeps it, with the edits applied.
+    func annotate(_ result: CaptureResult) {
+        guard let annotator = AnnotateWindow(result: result, folder: outputFolder) else {
+            showError("Couldn’t open the screenshot", CaptureError.emptyImage.localizedDescription)
+            return
+        }
+        annotators.append(annotator)
+        hidePreview()
+        annotator.onFinish = { [weak self, weak annotator] outcome in
+            guard let self else { return }
+            annotators.removeAll { $0 === annotator }
+            let index = items.firstIndex { if case let .screenshot(item) = $0 { item.id == result.id } else { false } }
+            switch outcome {
+            case .copied, .saved:
+                if let index {
+                    items.remove(at: index)
+                    itemIndex = max(0, min(itemIndex, items.count - 1))
+                }
+                refreshMenu()
+                if items.isEmpty { return }
+            case let .closed(png):
+                if let index, let png, let edited = try? CaptureResult(png: png) {
+                    items[index] = .screenshot(edited)
+                    itemIndex = index
+                }
+            }
+            if currentItem != nil { showPreview(on: NSScreen.atPointer) }
+        }
+        annotator.show()
     }
 
     func hidePreview() {

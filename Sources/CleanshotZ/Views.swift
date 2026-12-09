@@ -456,8 +456,8 @@ struct PreviewView: View {
     private var thumbnail: some View {
         switch app.currentItem {
         case let .screenshot(result):
-            DragImage(result: result)
-                .accessibilityLabel("Screenshot, \(Int(result.size.width)) by \(Int(result.size.height)) pixels. Drag to share.")
+            DragImage(result: result) { app.usePreview(.annotate) }
+                .accessibilityLabel("Screenshot, \(Int(result.size.width)) by \(Int(result.size.height)) pixels. Drag to share, double-click to annotate.")
         case let .recording(video):
             ZStack {
                 if let image = video.thumbnail {
@@ -503,7 +503,11 @@ struct PreviewView: View {
                                  symbol: "xmark", action: app.hidePreview)
                 }
                 Spacer()
-                HStack {
+                HStack(spacing: 6) {
+                    if case .screenshot = app.currentItem {
+                        cornerButton(app.bindings[.annotate].map { "Annotate (\($0.glyphs))" } ?? "Annotate",
+                                     symbol: "pencil", action: { app.usePreview(.annotate) })
+                    }
                     infoBadge
                     Spacer()
                     if app.items.count > 1 { pager }
@@ -581,6 +585,7 @@ struct PreviewView: View {
         case .screenshot:
             Button("Copy") { app.usePreview(.copy) }
             Button("Save") { app.usePreview(.save) }
+            Button("Annotate…") { app.usePreview(.annotate) }
         case .recording:
             Button("Play") { app.usePreview(.copy) }
             Button("Show in Finder") { app.usePreview(.save) }
@@ -596,17 +601,20 @@ struct PreviewView: View {
 
 private struct DragImage: NSViewRepresentable {
     let result: CaptureResult
+    var onDoubleClick: (() -> Void)?
 
     func makeNSView(context: Context) -> DragImageView { DragImageView() }
 
     func updateNSView(_ view: DragImageView, context: Context) {
         view.result = result
+        view.onDoubleClick = onDoubleClick
         view.image = result.image
     }
 }
 
 private final class DragImageView: NSImageView, NSDraggingSource {
     var result: CaptureResult?
+    var onDoubleClick: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -619,7 +627,10 @@ private final class DragImageView: NSImageView, NSDraggingSource {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.makeKey() }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
+        if event.clickCount == 2 { onDoubleClick?() }
+    }
 
     override func mouseDragged(with event: NSEvent) {
         guard let result else { return }
@@ -634,7 +645,7 @@ private final class DragImageView: NSImageView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 
-private final class ScreenshotPromise: NSObject, NSFilePromiseProviderDelegate {
+final class ScreenshotPromise: NSObject, NSFilePromiseProviderDelegate {
     let data: Data
     let filename: String
 

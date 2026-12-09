@@ -1,0 +1,56 @@
+import AppKit
+import XCTest
+@testable import CleanshotZ
+
+@MainActor
+final class AnnotateTests: XCTestCase {
+    private func blankImage(width: Int = 200, height: Int = 100) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    func testRenderKeepsSizeAndDrawsAnnotations() throws {
+        let document = AnnotationDocument(image: try blankImage())
+        let plain = try XCTUnwrap(document.render())
+        document.add(Annotation(shape: .rectangle(CGRect(x: 20, y: 20, width: 60, height: 40), filled: true),
+                                color: AnnotationDocument.palette[0], width: 4))
+        let marked = try XCTUnwrap(document.render())
+        let result = try CaptureResult(png: marked)
+        XCTAssertEqual(result.size, CGSize(width: 200, height: 100))
+        XCTAssertNotEqual(plain, marked)
+    }
+
+    func testUndoAndRedoRestoreAnnotations() throws {
+        let document = AnnotationDocument(image: try blankImage())
+        document.add(Annotation(shape: .line(.zero, CGPoint(x: 50, y: 50)), color: .red, width: 4))
+        document.add(Annotation(shape: .counter(document.nextCounter, CGPoint(x: 10, y: 10)), color: .red, width: 4))
+        XCTAssertEqual(document.nextCounter, 2)
+        document.undo()
+        XCTAssertEqual(document.annotations.count, 1)
+        document.redo()
+        XCTAssertEqual(document.annotations.count, 2)
+        document.undo()
+        document.undo()
+        XCTAssertTrue(document.annotations.isEmpty)
+        XCTAssertFalse(document.canUndo)
+    }
+
+    func testOutlineShapesOnlyHitNearTheirEdge() {
+        let rect = Annotation(shape: .rectangle(CGRect(x: 0, y: 0, width: 100, height: 100), filled: false), color: .red, width: 4)
+        XCTAssertTrue(rect.contains(CGPoint(x: 1, y: 50), tolerance: 3))
+        XCTAssertFalse(rect.contains(CGPoint(x: 50, y: 50), tolerance: 3))
+        let arrow = Annotation(shape: .arrow(.zero, CGPoint(x: 100, y: 0)), color: .red, width: 4)
+        XCTAssertTrue(arrow.contains(CGPoint(x: 50, y: 3), tolerance: 3))
+        XCTAssertFalse(arrow.contains(CGPoint(x: 50, y: 20), tolerance: 3))
+    }
+
+    func testMovingShiftsEveryPoint() {
+        var pen = Annotation(shape: .pen([.zero, CGPoint(x: 10, y: 10)]), color: .red, width: 4)
+        pen.move(by: CGVector(dx: 5, dy: -5))
+        XCTAssertEqual(pen.shape, .pen([CGPoint(x: 5, y: -5), CGPoint(x: 15, y: 5)]))
+    }
+}
