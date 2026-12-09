@@ -50,6 +50,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             if historyRetention < 0 { history.clear() }
         }
     }
+    @Published var afterCapture: AfterCaptureSettings {
+        didSet { defaults.set(try? JSONEncoder().encode(afterCapture), forKey: "afterCapture") }
+    }
+    @Published var previewOnRight: Bool {
+        didSet {
+            defaults.set(previewOnRight, forKey: "previewOnRight")
+            if preview?.isVisible == true { showPreview(on: preview?.screen) }
+        }
+    }
+    /// Seconds before Quick Preview hides itself, or zero to keep it.
+    @Published var previewAutoClose: Int {
+        didSet {
+            defaults.set(previewAutoClose, forKey: "previewAutoClose")
+            scheduleAutoClose()
+        }
+    }
+    private var autoCloseTimer: Timer?
     let history = CaptureHistory()
     private var historyOverlay: HistoryOverlay?
     /// Area shape from the picker's aspect menu: "free", "fixed", or a ratio such as "16:9".
@@ -140,6 +157,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         freezeScreen = UserDefaults.standard.bool(forKey: "freezeScreen")
         showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
         historyRetention = UserDefaults.standard.object(forKey: "historyRetention") as? Int ?? 30
+        afterCapture = UserDefaults.standard.data(forKey: "afterCapture")
+            .flatMap { try? JSONDecoder().decode(AfterCaptureSettings.self, from: $0) } ?? AfterCaptureSettings()
+        previewOnRight = UserDefaults.standard.bool(forKey: "previewOnRight")
+        previewAutoClose = UserDefaults.standard.integer(forKey: "previewAutoClose")
         selectionAspect = UserDefaults.standard.string(forKey: "selectionAspect") ?? "free"
         let fixed = UserDefaults.standard.array(forKey: "fixedSize") as? [Double] ?? [800, 600]
         fixedSize = CGSize(width: fixed.first ?? 800, height: fixed.last ?? 600)
@@ -1094,12 +1115,60 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return panel
     }
 
+    /// Adds a capture to Quick Preview. New captures also go to history and run the after-capture actions.
     private func show(_ item: PreviewItem, on screen: NSScreen?, record: Bool = true) {
         if record, historyRetention >= 0 { history.add(item) }
+        let actions: Set<AfterCaptureAction> = switch item {
+        case let .screenshot(result) where record: afterCapture.actions(screenshot: true, gif: result.type == .gif)
+        case .recording where record: afterCapture.actions(screenshot: false)
+        default: [.overlay]
+        }
+        runAfterCapture(actions, for: item, on: screen)
+        let opensEditor = actions.contains(.annotate) || actions.contains(.editVideo)
+        guard actions.contains(.overlay) || opensEditor else {
+            refreshMenu()
+            return
+        }
         items.append(item)
         itemIndex = items.count - 1
-        showPreview(on: screen)
+        if actions.contains(.overlay) { showPreview(on: screen) }
         refreshMenu()
+        switch item {
+        case let .screenshot(result) where actions.contains(.annotate): annotate(result)
+        case let .recording(video) where actions.contains(.editVideo): editVideo(video)
+        default: break
+        }
+    }
+
+    private func runAfterCapture(_ actions: Set<AfterCaptureAction>, for item: PreviewItem, on screen: NSScreen?) {
+        do {
+            switch item {
+            case let .screenshot(result):
+                if actions.contains(.copy) {
+                    if let url = result.fileURL {
+                        let pasteboard = NSPasteboard.general
+                        pasteboard.clearContents()
+                        pasteboard.writeObjects([url as NSURL])
+                        pasteboard.setData(result.data, forType: result.pasteboardType)
+                    } else {
+                        try copyToClipboard(result.data, type: result.pasteboardType)
+                    }
+                }
+                if actions.contains(.save), result.fileURL == nil {
+                    let url = outputFolder.appendingPathComponent(result.filename)
+                    if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
+                }
+                if actions.contains(.pin), result.type != .gif { pin(result, on: screen) }
+            case let .recording(video):
+                if actions.contains(.copy) {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.writeObjects([video.url as NSURL])
+                }
+            }
+        } catch {
+            showError("Couldn’t finish the capture", error.localizedDescription)
+        }
     }
 
     @objc private func reopenPreview() {
@@ -1134,13 +1203,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             preview = panel
         }
         guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
-        let target = CGRect(origin: CGPoint(x: visible.minX + 10, y: visible.minY + 10), size: size)
+        let x = previewOnRight ? visible.maxX - 10 - size.width : visible.minX + 10
+        let target = CGRect(origin: CGPoint(x: x, y: visible.minY + 10), size: size)
+        scheduleAutoClose()
         if panel.isVisible {
             panel.setFrame(target, display: true, animate: true)
             return
         }
         // Slide in from the screen edge.
-        panel.setFrame(target.offsetBy(dx: -size.width, dy: 0), display: false)
+        panel.setFrame(target.offsetBy(dx: previewOnRight ? size.width : -size.width, dy: 0), display: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -1148,6 +1219,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(target, display: true)
             panel.animator().alphaValue = 1
+        }
+    }
+
+    /// Hides Quick Preview after the chosen delay, waiting while the pointer is over it.
+    private func scheduleAutoClose() {
+        autoCloseTimer?.invalidate()
+        autoCloseTimer = nil
+        guard previewAutoClose > 0 else { return }
+        autoCloseTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(previewAutoClose), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let preview = self.preview, preview.isVisible else { return }
+                if preview.frame.contains(NSEvent.mouseLocation) { self.scheduleAutoClose() } else { self.hidePreview() }
+            }
         }
     }
 

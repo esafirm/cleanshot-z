@@ -402,6 +402,7 @@ struct ToastView: View {
 private enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
     case shortcuts = "Shortcuts"
+    case quickAccess = "Quick Access"
     case screenshots = "Screenshots"
     case recording = "Screen Recording"
 
@@ -411,6 +412,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape.fill"
         case .shortcuts: "command"
+        case .quickAccess: "rectangle.on.rectangle"
         case .screenshots: "camera.viewfinder"
         case .recording: "video.fill"
         }
@@ -420,6 +422,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: .gray
         case .shortcuts: Color(red: 0.35, green: 0.38, blue: 0.45)
+        case .quickAccess: .green
         case .screenshots: .blue
         case .recording: .red
         }
@@ -462,6 +465,7 @@ struct SettingsView: View {
                     switch page {
                     case .general: general
                     case .shortcuts: shortcuts
+                    case .quickAccess: quickAccess
                     case .screenshots: screenshots
                     case .recording: recording
                     }
@@ -531,10 +535,13 @@ struct SettingsView: View {
                 Text("Screenshots saved from Quick Preview and all recordings go to this folder.")
                     .foregroundStyle(.secondary)
             }
-            Section("Quick Preview") {
-                LabeledContent("Position", value: "Bottom left")
-                LabeledContent("Navigate captures", value: "← →")
-                LabeledContent("Keep open after copying", value: "Hold ⌥")
+            Section {
+                AfterCaptureTable(app: app)
+            } header: {
+                Text("After Capture")
+                Text("Decide what should happen after taking a screenshot or recording a video.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Picker("Keep captures", selection: $app.historyRetention) {
@@ -553,6 +560,32 @@ struct SettingsView: View {
                 Text("Capture History")
             } footer: {
                 Text("A copy of every capture is kept so you can restore it to Quick Preview later.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var quickAccess: some View {
+        Form {
+            Section("Overlay") {
+                Picker("Position on screen", selection: $app.previewOnRight) {
+                    Text("Left").tag(false)
+                    Text("Right").tag(true)
+                }
+                .pickerStyle(.segmented)
+                Picker("Close automatically", selection: $app.previewAutoClose) {
+                    Text("Never").tag(0)
+                    ForEach([5, 10, 30, 60], id: \.self) { Text("After \($0) seconds").tag($0) }
+                }
+            }
+            Section {
+                LabeledContent("Navigate captures", value: "← →")
+                LabeledContent("Keep open after copying", value: "Hold ⌥")
+                LabeledContent("Quick Look", value: "Space")
+            } header: {
+                Text("Keyboard")
+            } footer: {
+                Text("Right-click a capture to pin it, rotate it, open it in another app or send it with Mail.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -1106,5 +1139,52 @@ struct CompressionControl: View {
         }
         .padding(16)
         .frame(width: 300)
+    }
+}
+
+/// CleanShot's After Capture table: one row per action, with Screenshot and Recording checkboxes.
+private struct AfterCaptureTable: View {
+    @ObservedObject var app: AppController
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 0) {
+            GridRow {
+                Text("Action")
+                Text("Screenshot").gridColumnAlignment(.center)
+                Text("Recording").gridColumnAlignment(.center)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 8)
+            ForEach(AfterCaptureAction.allCases) { action in
+                Divider().gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    Text(action.title).frame(maxWidth: .infinity, alignment: .leading)
+                    cell(action, recording: false).frame(width: 80)
+                    cell(action, recording: true).frame(width: 80)
+                }
+                .frame(height: 30)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cell(_ action: AfterCaptureAction, recording: Bool) -> some View {
+        if recording ? !action.forRecordings : !action.forScreenshots {
+            Text("—").foregroundStyle(.tertiary)
+        } else if recording, action == .save {
+            Toggle("Save recordings", isOn: .constant(true))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(true)
+                .help("Recordings are always written to the export folder.")
+        } else {
+            Toggle("\(action.title) for \(recording ? "recordings" : "screenshots")", isOn: Binding(
+                get: { app.afterCapture.contains(action, recording: recording) },
+                set: { app.afterCapture.set(action, recording: recording, on: $0) }
+            ))
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+        }
     }
 }
