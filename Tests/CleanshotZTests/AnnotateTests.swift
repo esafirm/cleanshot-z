@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class AnnotateTests: XCTestCase {
-    private func blankImage(width: Int = 200, height: Int = 100) throws -> CGImage {
+    fileprivate func blankImage(width: Int = 200, height: Int = 100) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -83,5 +83,41 @@ final class CropTests: XCTestCase {
         document.cancelCrop()
         XCTAssertNil(document.crop)
         XCTAssertNil(document.cropDraft)
+    }
+
+}
+
+@MainActor
+final class BackgroundTests: XCTestCase {
+    private func blankImage() throws -> CGImage { try AnnotateTests().blankImage() }
+
+    func testBackgroundPadsAndAppliesAspect() throws {
+        let document = AnnotationDocument(image: try blankImage())
+        var style = BackgroundStyle()
+        style.padding = 0.1
+        document.background = style
+        XCTAssertEqual(try CaptureResult(png: XCTUnwrap(document.render())).size, CGSize(width: 240, height: 140))
+        style.aspect = 1
+        document.background = style
+        XCTAssertEqual(try CaptureResult(png: XCTUnwrap(document.render())).size, CGSize(width: 240, height: 240))
+        document.background = nil
+        XCTAssertEqual(try CaptureResult(png: XCTUnwrap(document.render())).size, CGSize(width: 200, height: 100))
+    }
+
+    func testEffectsChangeTheRender() throws {
+        let document = AnnotationDocument(image: try blankImage())
+        let plain = try XCTUnwrap(document.render())
+        document.add(Annotation(shape: .spotlight(CGRect(x: 20, y: 20, width: 60, height: 40)), color: .red, width: 4))
+        XCTAssertFalse(document.annotations[0].isEffect)
+        XCTAssertTrue(Annotation(shape: .blur(.zero), color: .red, width: 4).isEffect)
+        XCTAssertNotEqual(plain, try XCTUnwrap(document.render()))
+    }
+
+    func testColorConversions() throws {
+        let blue = try XCTUnwrap(HSBA.fromHex("#007AFF", alpha: 1))
+        XCTAssertEqual(blue.hex, "007AFF")
+        XCTAssertTrue(blue.rgb == (0, 122, 255))
+        XCTAssertEqual(HSBA.fromRGB(300, -4, 10, alpha: 0.5).hex, "FF000A")
+        XCTAssertNil(HSBA.fromHex("12345", alpha: 1))
     }
 }

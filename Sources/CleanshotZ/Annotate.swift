@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 // MARK: - Model
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case crop, arrow, rectangle, filledRectangle, ellipse, line, pen, highlighter, text, counter, pixelate
+    case crop, arrow, rectangle, filledRectangle, ellipse, line, pen, highlighter, text, counter, pixelate, blur, spotlight
 
     var id: Self { self }
 
@@ -25,6 +25,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .text: "Text"
         case .counter: "Counter"
         case .pixelate: "Pixelate"
+        case .blur: "Blur"
+        case .spotlight: "Spotlight"
         }
     }
 
@@ -41,6 +43,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .text: "textformat"
         case .counter: "1.circle"
         case .pixelate: "checkerboard.rectangle"
+        case .blur: "drop.halffull"
+        case .spotlight: "light.max"
         }
     }
 
@@ -58,6 +62,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .text: "t"
         case .counter: "n"
         case .pixelate: "x"
+        case .blur: "b"
+        case .spotlight: "s"
         }
     }
 }
@@ -69,6 +75,8 @@ struct Annotation: Identifiable, Equatable {
         case rectangle(CGRect, filled: Bool)
         case ellipse(CGRect)
         case pixelate(CGRect)
+        case blur(CGRect)
+        case spotlight(CGRect)
         case pen([CGPoint])
         case highlighter([CGPoint])
         case text(String, CGPoint)
@@ -80,6 +88,14 @@ struct Annotation: Identifiable, Equatable {
     var color: NSColor
     /// Stroke width in image pixels. Text and counters scale from it.
     var width: CGFloat
+
+    /// Pixelate and blur, which change the picture rather than draw on it.
+    var isEffect: Bool {
+        switch shape {
+        case .pixelate, .blur: true
+        default: false
+        }
+    }
 
     var fontSize: CGFloat { width * 4.5 }
     var counterRadius: CGFloat { width * 2 + 10 }
@@ -94,7 +110,7 @@ struct Annotation: Identifiable, Equatable {
     var bounds: CGRect {
         switch shape {
         case let .arrow(a, b), let .line(a, b): CGRect(from: a, to: b)
-        case let .rectangle(rect, _), let .ellipse(rect), let .pixelate(rect): rect
+        case let .rectangle(rect, _), let .ellipse(rect), let .pixelate(rect), let .blur(rect), let .spotlight(rect): rect
         case let .pen(points), let .highlighter(points): CGRect(points: points)
         case let .text(string, origin):
             CGRect(origin: origin, size: NSAttributedString(string: string, attributes: textAttributes).size())
@@ -109,6 +125,10 @@ struct Annotation: Identifiable, Equatable {
         switch shape {
         case let .arrow(a, b), let .line(a, b):
             return point.distance(toSegment: a, b) <= reach
+        case let .spotlight(rect):
+            // Edge only, so marks can still be drawn inside a spotlight.
+            let reach = tolerance + 4
+            return rect.insetBy(dx: -reach, dy: -reach).contains(point) && !rect.insetBy(dx: reach, dy: reach).contains(point)
         case let .rectangle(rect, filled):
             if filled { return rect.insetBy(dx: -reach, dy: -reach).contains(point) }
             return rect.insetBy(dx: -reach, dy: -reach).contains(point) && !rect.insetBy(dx: reach, dy: reach).contains(point)
@@ -121,7 +141,7 @@ struct Annotation: Identifiable, Equatable {
             let reach = if case .highlighter = shape { reach + width * 1.5 } else { reach }
             return zip(points, points.dropFirst()).contains { point.distance(toSegment: $0, $1) <= reach }
                 || points.contains { hypot($0.x - point.x, $0.y - point.y) <= reach }
-        case .pixelate, .text, .counter:
+        case .pixelate, .blur, .text, .counter:
             return bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         }
     }
@@ -134,6 +154,8 @@ struct Annotation: Identifiable, Equatable {
         case let .rectangle(rect, filled): shape = .rectangle(rect.offsetBy(dx: d.dx, dy: d.dy), filled: filled)
         case let .ellipse(rect): shape = .ellipse(rect.offsetBy(dx: d.dx, dy: d.dy))
         case let .pixelate(rect): shape = .pixelate(rect.offsetBy(dx: d.dx, dy: d.dy))
+        case let .blur(rect): shape = .blur(rect.offsetBy(dx: d.dx, dy: d.dy))
+        case let .spotlight(rect): shape = .spotlight(rect.offsetBy(dx: d.dx, dy: d.dy))
         case let .pen(points): shape = .pen(points.map(m))
         case let .highlighter(points): shape = .highlighter(points.map(m))
         case let .text(string, origin): shape = .text(string, m(origin))
@@ -163,11 +185,53 @@ extension CGPoint {
     }
 }
 
+// MARK: - Background
+
+/// CleanShot's background tool: the screenshot on a padded backdrop with rounded corners and a shadow.
+struct BackgroundStyle: Equatable {
+    enum Fill: Equatable, Hashable {
+        case gradient(Int)
+        case solid(Int)
+        case wallpaper
+    }
+
+    var fill: Fill = .gradient(0)
+    /// Padding as a share of the screenshot's longer side.
+    var padding: CGFloat = 0.08
+    /// Corner radius as a share of the screenshot's shorter side.
+    var cornerRadius: CGFloat = 0.025
+    var shadow = true
+    /// Width over height of the whole image, or nil to follow the screenshot.
+    var aspect: CGFloat?
+
+    static let gradients: [(NSColor, NSColor)] = [
+        (NSColor(srgbRed: 0.99, green: 0.45, blue: 0.55, alpha: 1), NSColor(srgbRed: 0.55, green: 0.36, blue: 0.96, alpha: 1)),
+        (NSColor(srgbRed: 0.26, green: 0.62, blue: 1, alpha: 1), NSColor(srgbRed: 0.47, green: 0.91, blue: 0.84, alpha: 1)),
+        (NSColor(srgbRed: 1, green: 0.62, blue: 0.27, alpha: 1), NSColor(srgbRed: 0.98, green: 0.31, blue: 0.42, alpha: 1)),
+        (NSColor(srgbRed: 0.36, green: 0.87, blue: 0.55, alpha: 1), NSColor(srgbRed: 0.18, green: 0.6, blue: 0.86, alpha: 1)),
+        (NSColor(srgbRed: 0.98, green: 0.83, blue: 0.42, alpha: 1), NSColor(srgbRed: 0.98, green: 0.52, blue: 0.6, alpha: 1)),
+        (NSColor(srgbRed: 0.42, green: 0.36, blue: 0.98, alpha: 1), NSColor(srgbRed: 0.15, green: 0.12, blue: 0.4, alpha: 1)),
+        (NSColor(srgbRed: 0.2, green: 0.22, blue: 0.27, alpha: 1), NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 1)),
+        (NSColor(srgbRed: 0.95, green: 0.95, blue: 0.97, alpha: 1), NSColor(srgbRed: 0.8, green: 0.84, blue: 0.9, alpha: 1)),
+    ]
+    static let solids: [NSColor] = [
+        NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1),
+        NSColor(srgbRed: 0.93, green: 0.93, blue: 0.94, alpha: 1),
+        NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1),
+        NSColor(srgbRed: 0.0, green: 0.48, blue: 1, alpha: 1),
+        NSColor(srgbRed: 1, green: 0.8, blue: 0.85, alpha: 1),
+        NSColor(srgbRed: 0.8, green: 0.93, blue: 0.85, alpha: 1),
+    ]
+    static let aspects: [(String, CGFloat?)] = [("Auto", nil), ("16:9", 16 / 9), ("4:3", 4 / 3), ("1:1", 1), ("9:16", 9 / 16)]
+}
+
 // MARK: - Document
 
 @MainActor
 final class AnnotationDocument: ObservableObject {
+    /// Presets in CleanShot's order: black, red, orange, yellow, green, teal, blue, purple, pink, white.
     static let palette: [NSColor] = [
+        NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
         NSColor(srgbRed: 1, green: 0.23, blue: 0.19, alpha: 1),
         NSColor(srgbRed: 1, green: 0.58, blue: 0, alpha: 1),
         NSColor(srgbRed: 1, green: 0.84, blue: 0.04, alpha: 1),
@@ -176,7 +240,6 @@ final class AnnotationDocument: ObservableObject {
         NSColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1),
         NSColor(srgbRed: 0.6, green: 0.35, blue: 0.95, alpha: 1),
         NSColor(srgbRed: 1, green: 0.18, blue: 0.47, alpha: 1),
-        NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1),
         NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1),
     ]
     static let widths: [CGFloat] = [3, 6, 10]
@@ -184,6 +247,12 @@ final class AnnotationDocument: ObservableObject {
     let image: CGImage
     var size: CGSize { CGSize(width: image.width, height: image.height) }
     private(set) lazy var pixelated: CGImage? = Self.pixelate(image)
+    private(set) lazy var blurred: CGImage? = Self.blur(image)
+    /// The backdrop around the screenshot, or nil for none.
+    @Published var background: BackgroundStyle?
+    @Published var showsBackgroundPanel = false
+    private lazy var wallpaper: CGImage? = NSScreen.main.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
+        .flatMap { NSImage(contentsOf: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
 
     @Published private(set) var annotations: [Annotation] = []
     @Published var tool: AnnotationTool = .arrow {
@@ -197,7 +266,7 @@ final class AnnotationDocument: ObservableObject {
             }
         }
     }
-    @Published private(set) var color = palette[0]
+    @Published private(set) var color = palette[1]
     @Published private(set) var widthIndex = 1
     @Published var selection: UUID?
     /// Applied crop in image pixels. Marks keep full-image coordinates, so a crop can be undone or widened.
@@ -337,18 +406,105 @@ final class AnnotationDocument: ObservableObject {
         annotations.last { $0.contains(point, tolerance: tolerance) }
     }
 
-    /// Draws the capture and its annotations in a context whose origin is the image's top-left corner.
-    func draw(in context: CGContext, including draft: Annotation? = nil, excluding hidden: UUID? = nil) {
-        drawImage(image, in: CGRect(origin: .zero, size: size), context: context)
-        for annotation in annotations where annotation.id != hidden {
-            draw(annotation, in: context)
+    /// The whole exported image: the crop, plus the backdrop when the background tool is on.
+    var backgroundRect: CGRect {
+        let base = outputRect
+        guard let background else { return base }
+        let pad = background.padding * max(base.width, base.height)
+        var rect = base.insetBy(dx: -pad, dy: -pad)
+        if let aspect = background.aspect, aspect > 0 {
+            if rect.width / rect.height < aspect {
+                rect = rect.insetBy(dx: -(rect.height * aspect - rect.width) / 2, dy: 0)
+            } else {
+                rect = rect.insetBy(dx: 0, dy: -(rect.width / aspect - rect.height) / 2)
+            }
         }
-        if let draft { draw(draft, in: context) }
+        return rect.integral
+    }
+
+    /// Outline of the visible screenshot, rounded when it sits on a background.
+    private func imagePath(decorated: Bool) -> CGPath {
+        let rect = decorated ? outputRect : fullRect
+        guard decorated, let background, background.cornerRadius > 0 else { return CGPath(rect: rect, transform: nil) }
+        let radius = min(background.cornerRadius * min(rect.width, rect.height), min(rect.width, rect.height) / 2)
+        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+
+    /// Draws the capture and its annotations in a context whose origin is the image's top-left corner.
+    /// `decorated` adds the background and keeps the screenshot inside its crop. Cropping turns it off.
+    func draw(in context: CGContext, including draft: Annotation? = nil, excluding hidden: UUID? = nil, decorated: Bool = true) {
+        let marks = annotations.filter { $0.id != hidden } + (draft.map { [$0] } ?? [])
+        let path = imagePath(decorated: decorated)
+        if decorated, let background {
+            drawBackground(background, in: context)
+            if background.shadow {
+                context.saveGState()
+                let blur = max(12, background.padding * max(outputRect.width, outputRect.height) * 0.45)
+                context.setShadow(offset: .zero, blur: blur, color: NSColor.black.withAlphaComponent(0.4).cgColor)
+                context.addPath(path)
+                context.setFillColor(NSColor.black.cgColor)
+                context.fillPath()
+                context.restoreGState()
+            }
+        }
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        drawImage(image, in: fullRect, context: context)
+        // Pixelate and blur change the picture itself, so they go first and stay inside it.
+        for mark in marks where mark.isEffect { draw(mark, in: context) }
+        let spots = marks.compactMap { mark -> CGRect? in if case let .spotlight(rect) = mark.shape { rect } else { nil } }
+        if !spots.isEmpty {
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            context.setFillColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+            context.fill(fullRect.union(outputRect))
+            context.setBlendMode(.clear)
+            for spot in spots {
+                let radius = min(spot.width, spot.height) * 0.08
+                context.addPath(CGPath(roundedRect: spot, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                context.fillPath()
+            }
+            context.endTransparencyLayer()
+        }
+        context.restoreGState()
+        for mark in marks where !mark.isEffect {
+            if case .spotlight = mark.shape { continue }
+            draw(mark, in: context)
+        }
+    }
+
+    private func drawBackground(_ style: BackgroundStyle, in context: CGContext) {
+        let rect = backgroundRect
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: rect)
+        switch style.fill {
+        case let .gradient(index):
+            let pair = BackgroundStyle.gradients[index % BackgroundStyle.gradients.count]
+            guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                            colors: [pair.0.cgColor, pair.1.cgColor] as CFArray, locations: [0, 1]) else { return }
+            context.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.maxX, y: rect.maxY),
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        case let .solid(index):
+            context.setFillColor(BackgroundStyle.solids[index % BackgroundStyle.solids.count].cgColor)
+            context.fill(rect)
+        case .wallpaper:
+            guard let wallpaper else {
+                context.setFillColor(NSColor.darkGray.cgColor)
+                context.fill(rect)
+                return
+            }
+            // Fill the area, cropping the wallpaper's overflow.
+            let scale = max(rect.width / CGFloat(wallpaper.width), rect.height / CGFloat(wallpaper.height))
+            let size = CGSize(width: CGFloat(wallpaper.width) * scale, height: CGFloat(wallpaper.height) * scale)
+            drawImage(wallpaper, in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                                           width: size.width, height: size.height), context: context)
+        }
     }
 
     func render() -> Data? {
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        let area = outputRect
+        let area = backgroundRect
         guard let context = CGContext(data: nil, width: Int(area.width), height: Int(area.height), bitsPerComponent: 8,
                                       bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -405,6 +561,12 @@ final class AnnotationDocument: ObservableObject {
             guard let pixelated else { break }
             context.clip(to: rect)
             drawImage(pixelated, in: CGRect(origin: .zero, size: size), context: context)
+        case let .blur(rect):
+            guard let blurred else { break }
+            context.clip(to: rect)
+            drawImage(blurred, in: CGRect(origin: .zero, size: size), context: context)
+        case .spotlight:
+            break
         case let .text(string, origin):
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
@@ -446,6 +608,15 @@ final class AnnotationDocument: ObservableObject {
         ])
         path.closeSubpath()
         return path
+    }
+
+    static func blur(_ image: CGImage) -> CGImage? {
+        let source = CIImage(cgImage: image)
+        let radius = max(8, CGFloat(max(image.width, image.height)) / 110)
+        let output = source.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: source.extent)
+        return CIContext().createCGImage(output, from: source.extent)
     }
 
     static func pixelate(_ image: CGImage) -> CGImage? {
@@ -514,7 +685,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     private var isCropping: Bool { document.cropDraft != nil }
 
     /// The part of the image on screen: everything while cropping, otherwise just the cropped area.
-    private var visible: CGRect { isCropping ? document.fullRect : document.outputRect }
+    private var visible: CGRect { isCropping ? document.fullRect : document.backgroundRect }
 
     /// Fits the visible image inside the canvas, never larger than its native Retina size.
     private var scale: CGFloat {
@@ -650,7 +821,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         context.translateBy(x: rect.minX, y: rect.minY)
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: -visible.minX, y: -visible.minY)
-        document.draw(in: context, including: draft, excluding: editingText?.id)
+        document.draw(in: context, including: draft, excluding: editingText?.id, decorated: !isCropping)
         context.restoreGState()
 
         if let crop = document.cropDraft {
@@ -775,7 +946,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
                 end = CGPoint(x: start.x + cos(angle) * length, y: start.y + sin(angle) * length)
             }
             return document.tool == .arrow ? .arrow(start, end) : .line(start, end)
-        case .rectangle, .filledRectangle, .ellipse, .pixelate:
+        case .rectangle, .filledRectangle, .ellipse, .pixelate, .blur, .spotlight:
             if constrained {
                 let side = max(abs(dx), abs(dy))
                 end = CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
@@ -784,6 +955,8 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
             switch document.tool {
             case .ellipse: return .ellipse(rect)
             case .pixelate: return .pixelate(rect)
+            case .blur: return .blur(rect)
+            case .spotlight: return .spotlight(rect)
             default: return .rectangle(rect, filled: document.tool == .filledRectangle)
             }
         case .pen: return .pen([start, end])
@@ -927,7 +1100,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         window.toolbar = NSToolbar()
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
-        window.minSize = CGSize(width: 760, height: 420)
+        window.minSize = CGSize(width: 900, height: 480)
         window.delegate = self
         let view = AnnotateView(document: document, copy: { [weak self] in self?.finish(.copied) },
                                 save: { [weak self] in self?.finish(.saved) })
@@ -976,7 +1149,8 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         document.applyCrop()
-        let outcome = outcome ?? .closed(document.annotations.isEmpty && document.crop == nil ? nil : document.render())
+        let unchanged = document.annotations.isEmpty && document.crop == nil && document.background == nil
+        let outcome = outcome ?? .closed(unchanged ? nil : document.render())
         onFinish?(outcome)
         onFinish = nil
     }
@@ -994,8 +1168,16 @@ private struct AnnotateView: View {
             toolbar
                 .frame(height: 52)
             Divider()
-            CanvasView(document: document)
-                .background(Color(nsColor: .underPageBackgroundColor))
+            HStack(spacing: 0) {
+                CanvasView(document: document)
+                    .background(Color(nsColor: .underPageBackgroundColor))
+                if document.showsBackgroundPanel {
+                    Divider()
+                    BackgroundPanel(document: document)
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: document.showsBackgroundPanel)
             Divider()
             bottomBar
         }
@@ -1017,6 +1199,13 @@ private struct AnnotateView: View {
             Divider().frame(height: 22)
             ColorWell(document: document)
             WidthPicker(document: document)
+            Divider().frame(height: 22)
+            ToolButton(symbol: "photo.on.rectangle.angled", selected: document.showsBackgroundPanel) {
+                document.showsBackgroundPanel.toggle()
+                if document.showsBackgroundPanel, document.background == nil { document.background = BackgroundStyle() }
+            }
+            .help("Background")
+            .accessibilityLabel("Background")
             Divider().frame(height: 22)
             HStack(spacing: 2) {
                 ToolButton(symbol: "arrow.uturn.backward", selected: false, action: document.undo)
@@ -1074,7 +1263,7 @@ private struct AnnotateView: View {
     private var exportBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 12) {
-                Text(verbatim: "\(Int(document.outputRect.width)) × \(Int(document.outputRect.height))")
+                Text(verbatim: "\(Int(document.backgroundRect.width)) × \(Int(document.backgroundRect.height))")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
                 CompressionControl(enabled: $document.compresses, reduction: $document.reduction,
@@ -1122,59 +1311,6 @@ private struct ToolButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-    }
-}
-
-private struct ColorWell: View {
-    @ObservedObject var document: AnnotationDocument
-    @State private var showsPalette = false
-
-    var body: some View {
-        Button {
-            showsPalette.toggle()
-        } label: {
-            Circle()
-                .fill(Color(nsColor: document.color))
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.2)) }
-                .padding(2)
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.5) }
-                .frame(width: 24, height: 24)
-                .frame(width: 32, height: 30)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Color")
-        .accessibilityLabel("Color")
-        .popover(isPresented: $showsPalette, arrowEdge: .bottom) {
-            VStack(spacing: 10) {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 8), count: 5), spacing: 8) {
-                    ForEach(AnnotationDocument.palette, id: \.self) { color in
-                        Button {
-                            document.setColor(color)
-                            showsPalette = false
-                        } label: {
-                            Circle()
-                                .fill(Color(nsColor: color))
-                                .overlay { Circle().strokeBorder(Color.primary.opacity(0.15)) }
-                                .overlay {
-                                    if color == document.color {
-                                        Circle().strokeBorder(Color.accentColor, lineWidth: 2.5).padding(-4)
-                                    }
-                                }
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                Divider()
-                ColorPicker("Custom color", selection: Binding(
-                    get: { Color(nsColor: document.color) },
-                    set: { document.setColor(NSColor($0)) }
-                ))
-                .font(.callout)
-            }
-            .padding(14)
-        }
     }
 }
 

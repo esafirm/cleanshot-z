@@ -219,14 +219,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showStage(size: CGSize(width: 640, height: 400), backdrop: backdrop, alignment: .bottomLeading) {
                 PreviewView(app: self).frame(width: size.width, height: size.height).padding(10)
             }
-        case "annotate", "annotate-crop":
+        case "annotate", "annotate-crop", "annotate-background":
             guard let path = env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":").last,
                   let data = FileManager.default.contents(atPath: String(path)),
                   let result = try? CaptureResult(png: data) else { break }
             items.append(.screenshot(result))
             annotate(result)
             guard let document = annotators.last?.document else { break }
-            let red = AnnotationDocument.palette[0], width = document.width
+            let red = AnnotationDocument.palette[1], width = document.width
             for shape: Annotation.Shape in [
                 .rectangle(CGRect(x: 120, y: 120, width: 520, height: 300), filled: false),
                 .arrow(CGPoint(x: 1050, y: 640), CGPoint(x: 680, y: 400)),
@@ -238,13 +238,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 document.add(Annotation(shape: shape, color: red, width: width))
             }
             document.add(Annotation(shape: .highlighter([CGPoint(x: 160, y: 820), CGPoint(x: 900, y: 820)]),
-                                    color: AnnotationDocument.palette[2], width: width))
+                                    color: AnnotationDocument.palette[3], width: width))
             document.add(Annotation(shape: .ellipse(CGRect(x: 1220, y: 80, width: 260, height: 160)),
-                                    color: AnnotationDocument.palette[5], width: width))
+                                    color: AnnotationDocument.palette[6], width: width))
             document.tool = .arrow
+            if demo == "annotate-background" {
+                document.add(Annotation(shape: .blur(CGRect(x: 160, y: 500, width: 420, height: 120)), color: red, width: width))
+                document.add(Annotation(shape: .spotlight(CGRect(x: 700, y: 120, width: 420, height: 260)), color: red, width: width))
+                document.background = BackgroundStyle()
+                document.showsBackgroundPanel = true
+            }
             if demo == "annotate-crop" {
                 document.tool = .crop
                 document.cropDraft = CGRect(x: 80, y: 60, width: 1000, height: 640)
+            }
+        case "color-picker":
+            guard let image = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() else { break }
+            let document = AnnotationDocument(image: image)
+            document.setColor(AnnotationDocument.palette[6])
+            showStage(size: CGSize(width: 420, height: 520), backdrop: nil) {
+                ColorPickerView(document: document, expanded: true)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor)))
             }
         case "video-editor":
             guard let path = env["CLEANSHOTZ_DEMO_VIDEO"] else { break }
