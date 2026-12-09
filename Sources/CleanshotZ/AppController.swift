@@ -62,6 +62,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var recordingControls: CapturePanel?
     private var recordingScreen: NSScreen?
     private var annotators: [AnnotateWindow] = []
+    private var videoEditors: [VideoEditorWindow] = []
     private var quickLookURL: URL?
     private var selection: Selection?
     private var screenshotSelection: Task<Void, Never>?
@@ -176,6 +177,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             if demo == "annotate-crop" {
                 document.tool = .crop
                 document.cropDraft = CGRect(x: 80, y: 60, width: 1000, height: 640)
+            }
+        case "video-editor":
+            guard let path = env["CLEANSHOTZ_DEMO_VIDEO"] else { break }
+            Task { @MainActor in
+                let video = await VideoPreview.load(URL(fileURLWithPath: path))
+                items.append(.recording(video))
+                editVideo(video)
+                guard let model = videoEditors.last?.model else { return }
+                try? await Task.sleep(for: .milliseconds(400))
+                model.setStart(model.duration * 0.12)
+                model.setEnd(model.duration * 0.8)
+                model.seek(to: model.duration * 0.4)
+                model.compresses = true
+                model.halfResolution = true
             }
         default:
             if demo.hasPrefix("settings") {
@@ -720,7 +735,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             return
         }
         if action == .annotate {
-            if case let .screenshot(result) = currentItem { annotate(result) }
+            switch currentItem {
+            case let .screenshot(result): annotate(result)
+            case let .recording(video): editVideo(video)
+            }
             return
         }
         do {
@@ -772,6 +790,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         annotator.show()
     }
 
+    /// Opens the video editor for a Quick Preview recording. Saving writes an "(edited)" copy next to
+    /// the original and swaps it into Quick Preview. The original file is kept.
+    func editVideo(_ video: VideoPreview) {
+        guard video.isPlayable else {
+            showError("Couldn’t open the recording", "The file can’t be read as a video.")
+            return
+        }
+        let editor = VideoEditorWindow(video: video, reduction: compressionReduction) { [weak self] in
+            self?.editedURL(for: video.url) ?? video.url
+        }
+        videoEditors.append(editor)
+        hidePreview()
+        editor.onFinish = { [weak self, weak editor] outcome in
+            guard let self else { return }
+            videoEditors.removeAll { $0 === editor }
+            Task { @MainActor in
+                if case let .saved(url) = outcome {
+                    let edited = await VideoPreview.load(url)
+                    self.replace(url: video.url) { .recording(edited) }
+                }
+                if self.currentItem != nil { self.showPreview(on: NSScreen.atPointer) }
+            }
+        }
+        editor.show()
+    }
+
     /// Shows the current capture full size in Quick Look, or hides Quick Look if it's open.
     /// Screenshots aren't on disk until saved, so they're written to a temporary file first.
     func quickLook() {
@@ -807,6 +851,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self }
     override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
+
+    private func editedURL(for url: URL) -> URL {
+        let folder = url.deletingLastPathComponent()
+        let base = url.deletingPathExtension().lastPathComponent
+        var candidate = folder.appendingPathComponent("\(base) (edited).mp4")
+        var number = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(base) (edited \(number)).mp4")
+            number += 1
+        }
+        return candidate
+    }
+
+    private func replace(id: UUID? = nil, url: URL? = nil, with item: () -> PreviewItem) {
+        guard let index = items.firstIndex(where: {
+            switch $0 {
+            case let .screenshot(result): result.id == id
+            case let .recording(video): video.url == url
+            }
+        }) else { return }
+        items[index] = item()
+        resizePreview()
+    }
 
     func hidePreview() {
         preview?.orderOut(nil)

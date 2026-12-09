@@ -374,7 +374,7 @@ struct SettingsView: View {
             } header: {
                 Text("Compression")
             } footer: {
-                Text("Starting point for the Compress option in Annotate. Compression is applied when you export, and the original capture is kept.")
+                Text("Starting point for the Compress option in Annotate and the video editor. Compression is applied when you export, and the original capture is kept.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -561,10 +561,7 @@ struct PreviewView: View {
                 }
                 Spacer()
                 HStack(spacing: 6) {
-                    if case .screenshot = app.currentItem {
-                        cornerButton(app.bindings[.annotate].map { "Annotate (\($0.glyphs))" } ?? "Annotate",
-                                     symbol: "pencil", action: { app.usePreview(.annotate) })
-                    }
+                    cornerButton(editHelp, symbol: "pencil", action: { app.usePreview(.annotate) })
                     cornerButton("Quick Look (Space)", symbol: "eye", action: app.quickLook)
                     Spacer(minLength: 4)
                     infoBadge
@@ -572,6 +569,11 @@ struct PreviewView: View {
             }
             .padding(8)
         }
+    }
+
+    private var editHelp: String {
+        let name = if case .recording = app.currentItem { "Edit video" } else { "Annotate" }
+        return app.bindings[.annotate].map { "\(name) (\($0.glyphs))" } ?? name
     }
 
     private var currentBytes: Int? {
@@ -655,6 +657,7 @@ struct PreviewView: View {
         case .recording:
             Button("Play") { app.usePreview(.copy) }
             Button("Show in Finder") { app.usePreview(.save) }
+            Button("Edit Video…") { app.usePreview(.annotate) }
         case nil:
             EmptyView()
         }
