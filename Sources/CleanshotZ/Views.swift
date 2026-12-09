@@ -417,11 +417,13 @@ private struct SettingsIcon: View {
 
 struct SettingsView: View {
     @ObservedObject var app: AppController
-    @State private var page: SettingsPage
+    private var page: SettingsPage {
+        get { SettingsPage(rawValue: app.settingsPage) ?? .general }
+        nonmutating set { app.settingsPage = newValue.rawValue }
+    }
 
     init(app: AppController) {
         self.app = app
-        _page = State(initialValue: SettingsPage(rawValue: app.initialSettingsPage) ?? .general)
     }
 
     var body: some View {
@@ -448,7 +450,7 @@ struct SettingsView: View {
         }
         .ignoresSafeArea()
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: page) { app.finishEditing() }
+        .onChange(of: app.settingsPage) { app.finishEditing() }
     }
 
     private var sidebar: some View {
@@ -750,9 +752,9 @@ struct PreviewView: View {
                 .allowsHitTesting(false)
             VStack(spacing: 8) {
                 switch app.currentItem {
-                case .screenshot:
+                case let .screenshot(result):
                     pill("Copy", action: .copy) { app.usePreview(.copy, keep: NSEvent.modifierFlags.contains(.option)) }
-                    pill("Save", action: .save) { app.usePreview(.save) }
+                    pill(result.fileURL == nil ? "Save" : "Show in Finder", action: .save) { app.usePreview(.save) }
                 case let .recording(video):
                     pill("Play", action: .copy) { app.usePreview(.copy) }.disabled(!video.isPlayable)
                     pill("Show in Finder", action: .save) { app.usePreview(.save) }
@@ -771,7 +773,9 @@ struct PreviewView: View {
                 }
                 Spacer()
                 HStack(spacing: 6) {
-                    cornerButton(editHelp, symbol: "pencil", action: { app.usePreview(.annotate) })
+                    if !isGIF {
+                        cornerButton(editHelp, symbol: "pencil", action: { app.usePreview(.annotate) })
+                    }
                     cornerButton("Quick Look (Space)", symbol: "eye", action: app.quickLook)
                     Spacer(minLength: 4)
                     infoBadge
@@ -779,6 +783,10 @@ struct PreviewView: View {
             }
             .padding(8)
         }
+    }
+
+    private var isGIF: Bool {
+        if case let .screenshot(result) = app.currentItem { result.type == .gif } else { false }
     }
 
     private var editHelp: String {
@@ -797,7 +805,8 @@ struct PreviewView: View {
     private var infoBadge: some View {
         var text: String
         switch app.currentItem {
-        case let .screenshot(result): text = "\(Int(result.size.width)) × \(Int(result.size.height))"
+        case let .screenshot(result):
+            text = (result.type == .gif ? "GIF  ·  " : "") + "\(Int(result.size.width)) × \(Int(result.size.height))"
         case let .recording(video): text = video.durationLabel ?? "MP4"
         case nil: text = ""
         }
@@ -860,10 +869,10 @@ struct PreviewView: View {
     @ViewBuilder
     private var contextMenu: some View {
         switch app.currentItem {
-        case .screenshot:
+        case let .screenshot(result):
             Button("Copy") { app.usePreview(.copy) }
-            Button("Save") { app.usePreview(.save) }
-            Button("Annotate…") { app.usePreview(.annotate) }
+            Button(result.fileURL == nil ? "Save" : "Show in Finder") { app.usePreview(.save) }
+            if result.type != .gif { Button("Annotate…") { app.usePreview(.annotate) } }
         case .recording:
             Button("Play") { app.usePreview(.copy) }
             Button("Show in Finder") { app.usePreview(.save) }

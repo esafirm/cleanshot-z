@@ -20,6 +20,7 @@ final class VideoEditorModel: ObservableObject {
     @Published var compresses = false
     @Published var reduction: Double
     @Published var halfResolution = false
+    @Published var format: RecordingFormat = .video
     @Published var includeAudio = true {
         didSet { player.isMuted = !includeAudio }
     }
@@ -44,7 +45,7 @@ final class VideoEditorModel: ObservableObject {
     var length: Double { end - start }
     var isTrimmed: Bool { start > 0.01 || end < duration - 0.01 }
     /// Nothing to re-encode: Save keeps the original file.
-    var isUnchanged: Bool { !isTrimmed && !compresses && !halfResolution && (includeAudio || !hasAudio) }
+    var isUnchanged: Bool { format == .video && !isTrimmed && !compresses && !halfResolution && (includeAudio || !hasAudio) }
 
     /// The export size before compression, used for the estimate in the compression popover.
     var uncompressedBytes: Int? {
@@ -153,11 +154,12 @@ final class VideoEditorWindow: NSObject, NSWindowDelegate {
 
     let model: VideoEditorModel
     private let window: NSWindow
-    private let destination: () -> URL
+    /// Where to save, given the file extension.
+    private let destination: (String) -> URL
     private var outcome: Outcome?
     var onFinish: ((Outcome) -> Void)?
 
-    init(video: VideoPreview, reduction: Double, destination: @escaping () -> URL) {
+    init(video: VideoPreview, reduction: Double, destination: @escaping (String) -> URL) {
         model = VideoEditorModel(video: video, reduction: reduction)
         self.destination = destination
         let visible = NSScreen.atPointer?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -189,12 +191,18 @@ final class VideoEditorWindow: NSObject, NSWindowDelegate {
             window.close()
             return
         }
-        let url = destination()
+        let format = model.format
+        let url = destination(format == .gif ? "gif" : "mp4")
         let options = model.options
         model.setExporting(true)
         Task {
             do {
-                try await Compressor.exportVideo(from: model.video.url, to: url, options: options)
+                if format == .gif {
+                    try await GIFEncoder.convert(model.video.url, to: url, maxDimension: options.halfResolution ? 640 : GIFEncoder.defaultMaxDimension,
+                                                 timeRange: options.timeRange)
+                } else {
+                    try await Compressor.exportVideo(from: model.video.url, to: url, options: options)
+                }
                 outcome = .saved(url)
                 model.setExporting(false)
                 window.close()
@@ -276,10 +284,19 @@ private struct VideoEditorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 10) {
+                Picker("Format", selection: $model.format) {
+                    Text("MP4").tag(RecordingFormat.video)
+                    Text("GIF").tag(RecordingFormat.gif)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("Save as a video, or as a looping GIF without sound")
                 CompressionControl(enabled: $model.compresses, reduction: $model.reduction,
                                    originalBytes: model.uncompressedBytes,
                                    note: "Re-encodes the video as H.264 at a lower bitrate.")
                     .fixedSize()
+                    .disabled(model.format == .gif)
                 Picker("Resolution", selection: $model.halfResolution) {
                     Text(resolutionLabel(1)).tag(false)
                     Text(resolutionLabel(0.5)).tag(true)
@@ -292,7 +309,7 @@ private struct VideoEditorView: View {
                         .frame(width: 18)
                 }
                 .toggleStyle(.button)
-                .disabled(!model.hasAudio)
+                .disabled(!model.hasAudio || model.format == .gif)
                 .help(model.hasAudio ? (model.includeAudio ? "Remove audio" : "Keep audio") : "This recording has no audio")
             }
 

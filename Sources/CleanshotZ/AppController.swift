@@ -94,7 +94,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     var isRecording: Bool { recording != nil }
     /// Keeps the Quick Preview hover controls visible, used for demo screenshots.
     var alwaysShowPreviewControls = false
-    var initialSettingsPage = "General"
+    @Published var settingsPage = "General"
     #if DEBUG
     var demoElapsed: String?
     #endif
@@ -171,6 +171,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             window.contentView = view
             window.center()
             window.makeKeyAndOrderFront(nil)
+        case "recording-options", "scrolling-options":
+            let model = ConfirmModel()
+            model.purpose = demo == "recording-options" ? .recording : .scrolling
+            model.size = CGSize(width: 1920, height: 786)
+            microphone = true
+            systemAudio = true
+            showStage(size: CGSize(width: 520, height: 360), backdrop: backdrop) {
+                RecordingOptionsView(app: self, model: model).frame(width: RecordingOptionsView.size.width, height: RecordingOptionsView.size.height)
+            }
         case "countdown":
             let model = CountdownModel(total: 3)
             model.remaining = 3
@@ -244,7 +253,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             }
         default:
             if demo.hasPrefix("settings") {
-                initialSettingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init) ?? "General"
+                settingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init) ?? "General"
                 showSettings()
             }
         }
@@ -342,7 +351,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         recent.isEnabled = currentItem != nil
         menu.addItem(recent)
 
-        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings as () -> Void), keyEquivalent: ",")
         settings.target = self
         settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         menu.addItem(settings)
@@ -480,8 +489,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         selection.onFinish = { [weak self] result in
             guard let self else { return }
             self.selection = nil
+            self.hideConfirmPanel()
             if restorePreview { self.preview?.orderFrontRegardless() }
             if let result { self.finishSelection(result, purpose: purpose) }
+        }
+        if purpose == .recording || purpose == .scrolling {
+            selection.onConfirm = { [weak self, weak selection] result in
+                guard let self, let selection else { return }
+                self.showConfirmPanel(for: result, selection: selection, purpose: purpose)
+            }
+            selection.onSubmit = { [weak self, weak selection] alternate in
+                guard let selection, let result = selection.confirmed else { return }
+                self?.nextRecordingFormat = alternate ? .gif : .video
+                selection.complete(result)
+            }
         }
         guard selection.show() else {
             selection.complete(nil)
@@ -520,7 +541,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         switch purpose {
         case .screenshot: captureScreenshot(result)
-        case .recording: startRecording(result.source, screen: result.screen)
+        case .recording:
+            startRecording(result.source, screen: result.screen, format: nextRecordingFormat)
+            nextRecordingFormat = .video
         case .ocr, .scrolling: break
         }
     }
@@ -548,6 +571,69 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 showError("Couldn’t complete the screenshot", error.localizedDescription)
             }
         }
+    }
+
+    // MARK: Confirmed area panel
+
+    private let confirmModel = ConfirmModel()
+    private var confirmPanel: CapturePanel?
+    private var nextRecordingFormat: RecordingFormat = .video
+
+    /// Shows the recording options (or scrolling start) under the confirmed area, above the overlay.
+    private func showConfirmPanel(for result: SelectionResult?, selection: Selection, purpose: CapturePurpose) {
+        guard let result else {
+            confirmPanel?.orderOut(nil)
+            return
+        }
+        let frame = selection.confirmedFrame
+        confirmModel.purpose = purpose
+        confirmModel.size = frame.size
+        confirmModel.isWindow = result.area == nil
+        confirmModel.onSubmit = { [weak selection] alternate in selection?.submit(alternate: alternate) }
+        confirmModel.onResize = { [weak selection] size in selection?.resizeConfirmed(to: size) }
+        confirmModel.onWholeScreen = { [weak selection] in selection?.confirmWholeScreen() }
+        confirmModel.onCancel = { [weak selection] in selection?.complete(nil) }
+
+        let size = RecordingOptionsView.size
+        let panel = confirmPanel ?? makePanel(size: size)
+        if confirmPanel == nil {
+            panel.title = "Recording Options"
+            panel.hasShadow = false
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+            let content = ClickThroughHostingView(rootView: RecordingOptionsView(app: self, model: confirmModel))
+            content.sizingOptions = []
+            panel.contentView = content
+            confirmPanel = panel
+        }
+        panel.onKey = { [weak selection] event in
+            switch Int(event.keyCode) {
+            case kVK_Escape: selection?.complete(nil)
+            case kVK_Return, kVK_ANSI_KeypadEnter: selection?.submit(alternate: event.modifierFlags.contains(.option))
+            default: return false
+            }
+            return true
+        }
+        // Below the area, else above it, else inside its bottom edge. The panel has 26pt of shadow margin.
+        let visible = result.screen.visibleFrame
+        var origin = CGPoint(x: frame.midX - size.width / 2, y: frame.minY - size.height + 14)
+        if origin.y < visible.minY {
+            origin.y = frame.maxY - 14
+            if origin.y + size.height > visible.maxY { origin.y = frame.minY + 10 }
+        }
+        origin.x = min(max(origin.x, visible.minX - 20), visible.maxX - size.width + 20)
+        panel.setFrameOrigin(origin)
+        panel.orderFrontRegardless()
+    }
+
+    private func hideConfirmPanel() {
+        confirmPanel?.orderOut(nil)
+    }
+
+    /// Reads a GIF from disk as a Quick Preview item.
+    private func loadGIF(_ url: URL) throws -> CaptureResult {
+        var result = try CaptureResult(data: Data(contentsOf: url), type: .gif, filename: url.lastPathComponent)
+        result.fileURL = url
+        return result
     }
 
     // MARK: Previous area
@@ -633,9 +719,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return false
     }
 
-    private func startRecording(_ source: CaptureSource, screen: NSScreen?) {
-        let url = outputFolder.appendingPathComponent(captureFilename("Recording", extension: "mp4"))
-        let options = RecordingOptions(systemAudio: systemAudio, microphone: microphone,
+    private func startRecording(_ source: CaptureSource, screen: NSScreen?, format: RecordingFormat = .video) {
+        // A GIF records to a temporary video first, then converts it when the recording stops.
+        let folder = format == .gif ? FileManager.default.temporaryDirectory : outputFolder
+        let url = folder.appendingPathComponent(captureFilename("Recording", extension: "mp4"))
+        let options = RecordingOptions(systemAudio: systemAudio && format == .video, microphone: microphone && format == .video,
                                        showsCursor: showsCursor, showsClicks: showsClicks)
         captureInProgress = true
         Task {
@@ -658,6 +746,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 closeCamera()
                 self.recordingDidChange()
                 switch result {
+                case let .success(url) where format == .gif:
+                    makeGIF(from: url, on: screen)
                 case let .success(url):
                     if !quitAfterRecording {
                         Task {
@@ -674,6 +764,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             }
             recordingDidChange()
             await recording.start()
+        }
+    }
+
+    private func makeGIF(from video: URL, on screen: NSScreen?) {
+        let destination = outputFolder.appendingPathComponent(captureFilename("Recording", extension: "gif"))
+        showToast(symbol: "photo.stack", title: "Creating GIF…")
+        Task {
+            defer { try? FileManager.default.removeItem(at: video) }
+            do {
+                try await GIFEncoder.convert(video, to: destination)
+                if !quitAfterRecording { show(.screenshot(try loadGIF(destination)), on: screen) }
+            } catch {
+                showError("Couldn’t create the GIF", error.localizedDescription)
+            }
         }
     }
 
@@ -952,6 +1056,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         if action == .annotate {
             switch currentItem {
+            case let .screenshot(result) where result.type == .gif: return
             case let .screenshot(result): annotate(result)
             case let .recording(video): editVideo(video)
             }
@@ -959,6 +1064,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         do {
             switch (action, currentItem) {
+            case let (.copy, .screenshot(result)) where result.fileURL != nil:
+                // A file and its image data, so it pastes into Finder, chats and image editors alike.
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.writeObjects([result.fileURL! as NSURL])
+                pasteboard.setData(result.data, forType: result.pasteboardType)
+            case let (.save, .screenshot(result)) where result.fileURL != nil:
+                NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
+                return
             case let (.copy, .screenshot(result)): try copyToClipboard(result.data, type: result.pasteboardType)
             case let (.save, .screenshot(result)):
                 let url = outputFolder.appendingPathComponent(result.filename)
@@ -1013,8 +1127,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showError("Couldn’t open the recording", "The file can’t be read as a video.")
             return
         }
-        let editor = VideoEditorWindow(video: video, reduction: compressionReduction) { [weak self] in
-            self?.editedURL(for: video.url) ?? video.url
+        let editor = VideoEditorWindow(video: video, reduction: compressionReduction) { [weak self] fileExtension in
+            self?.editedURL(for: video.url, extension: fileExtension) ?? video.url
         }
         videoEditors.append(editor)
         hidePreview()
@@ -1023,8 +1137,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             videoEditors.removeAll { $0 === editor }
             Task { @MainActor in
                 if case let .saved(url) = outcome {
-                    let edited = await VideoPreview.load(url)
-                    self.replace(url: video.url) { .recording(edited) }
+                    if url.pathExtension == "gif", let gif = try? self.loadGIF(url) {
+                        self.replace(url: video.url) { .screenshot(gif) }
+                    } else {
+                        let edited = await VideoPreview.load(url)
+                        self.replace(url: video.url) { .recording(edited) }
+                    }
                 }
                 if self.currentItem != nil { self.showPreview(on: NSScreen.atPointer) }
             }
@@ -1068,13 +1186,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self }
     override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
 
-    private func editedURL(for url: URL) -> URL {
+    private func editedURL(for url: URL, extension fileExtension: String = "mp4") -> URL {
         let folder = url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
-        var candidate = folder.appendingPathComponent("\(base) (edited).mp4")
+        var candidate = folder.appendingPathComponent("\(base) (edited).\(fileExtension)")
         var number = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent("\(base) (edited \(number)).mp4")
+            candidate = folder.appendingPathComponent("\(base) (edited \(number)).\(fileExtension)")
             number += 1
         }
         return candidate
@@ -1114,6 +1232,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         guard pasteboard.setData(data, forType: type) else { throw CaptureError.clipboard }
+    }
+
+    func showSettings(page: String) {
+        settingsPage = page
+        showSettings()
     }
 
     @objc func showSettings() {

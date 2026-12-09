@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import XCTest
 @testable import CleanshotZ
 
@@ -40,6 +41,21 @@ final class CompressionTests: XCTestCase {
         XCTAssertLessThan(after, before)
         let duration = try await AVURLAsset(url: output).load(.duration).seconds
         XCTAssertEqual(duration, 1, accuracy: 0.2)
+    }
+
+    func testGIFHasOneFramePerTickAndLoops() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("in.mp4"), output = folder.appendingPathComponent("out.gif")
+        try await writeNoiseVideo(to: source)
+        try await GIFEncoder.convert(source, to: output, frameRate: 10, maxDimension: 160)
+        let gif = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetCount(gif), 10)
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(gif, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, 160)
+        let file = CGImageSourceCopyProperties(gif, nil) as? [CFString: Any]
+        let loop = (file?[kCGImagePropertyGIFDictionary] as? [CFString: Any])?[kCGImagePropertyGIFLoopCount] as? Int
+        XCTAssertEqual(loop, 0)
     }
 
     /// Pausing a recording leaves one file per stretch, which are joined when it stops.

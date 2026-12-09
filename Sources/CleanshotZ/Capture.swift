@@ -24,6 +24,8 @@ struct CaptureResult: Identifiable {
     let image: NSImage
     let size: CGSize
     let filename: String
+    /// Where the capture already lives on disk, for GIF recordings.
+    var fileURL: URL?
 
     var pasteboardType: NSPasteboard.PasteboardType { .init(type.identifier) }
 

@@ -59,6 +59,60 @@ final class Selection {
     var loadingWindows = true
     var onFinish: ((SelectionResult?) -> Void)?
 
+    // MARK: Confirmation
+
+    /// Recordings and scrolling captures stop on the chosen area so options can be set before starting.
+    private var needsConfirmation: Bool { options.purpose == .recording || options.purpose == .scrolling }
+    private(set) var confirmed: SelectionResult?
+    /// The confirmed area in screen coordinates.
+    private(set) var confirmedFrame: CGRect = .zero
+    /// Called when an area is confirmed or adjusted, and with nil when the confirmation is withdrawn.
+    var onConfirm: ((SelectionResult?) -> Void)?
+    /// Return, or Option-Return for the alternate action, while an area is confirmed.
+    var onSubmit: ((Bool) -> Void)?
+
+    /// Finishes right away, or holds the area for confirmation. `rect` is in the view's coordinates.
+    func propose(_ result: SelectionResult, rect: CGRect) {
+        guard needsConfirmation else {
+            complete(result)
+            return
+        }
+        confirmed = result
+        confirmedFrame = CGRect(x: result.screen.frame.minX + rect.minX, y: result.screen.frame.maxY - rect.maxY,
+                                width: rect.width, height: rect.height)
+        for view in views {
+            view.confirmed = view.screen == result.screen ? (rect, result.area == nil) : nil
+        }
+        onConfirm?(result)
+    }
+
+    func withdraw() {
+        guard confirmed != nil else { return }
+        confirmed = nil
+        for view in views { view.confirmed = nil }
+        onConfirm?(nil)
+    }
+
+    func submit(alternate: Bool) {
+        guard confirmed != nil else { return }
+        onSubmit?(alternate)
+    }
+
+    /// Resizes the confirmed area around its center, from the size wells.
+    func resizeConfirmed(to size: CGSize) {
+        guard let confirmed, let area = confirmed.area,
+              let view = views.first(where: { $0.screen == confirmed.screen }) else { return }
+        let width = min(max(size.width, 20), view.bounds.width), height = min(max(size.height, 20), view.bounds.height)
+        let rect = Selection.fixedRect(CGSize(width: width, height: height), at: CGPoint(x: area.midX, y: area.midY), in: view.bounds)
+        view.proposeArea(rect)
+    }
+
+    func confirmWholeScreen() {
+        let screen = confirmed?.screen ?? NSScreen.atPointer
+        guard let view = views.first(where: { $0.screen == screen }) ?? views.first else { return }
+        view.proposeArea(view.bounds)
+    }
+
     init(mode: SelectionMode, options: SelectionOptions) {
         self.mode = mode
         self.options = options
@@ -102,8 +156,12 @@ final class Selection {
         switch Int(event.keyCode) {
         case 53:
             complete(nil)
+        case 36, 76:
+            guard confirmed != nil else { return false }
+            submit(alternate: event.modifierFlags.contains(.option))
         case 49:
             guard !event.isARepeat else { return true }
+            withdraw()
             if let activeDrag = views.first(where: { $0.isDragging }) {
                 activeDrag.beginMoving()
             } else if options.purpose != .ocr && options.purpose != .scrolling {
@@ -117,7 +175,11 @@ final class Selection {
             case 125: CGVector(dx: 0, dy: -step)
             default: CGVector(dx: 0, dy: step)
             }
-            nudgePointer(by: delta)
+            if let confirmed, confirmed.area != nil, let view = views.first(where: { $0.screen == confirmed.screen }) {
+                view.nudgeConfirmed(by: CGVector(dx: delta.dx, dy: -delta.dy))
+            } else {
+                nudgePointer(by: delta)
+            }
         default:
             return false
         }
@@ -226,8 +288,87 @@ final class SelectionView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var isDragging: Bool { start != nil }
 
+    // MARK: Confirmed area
+
+    /// Which edges an adjustment drag moves. All four moves the whole area.
+    private struct Edges: OptionSet {
+        let rawValue: Int
+        static let left = Self(rawValue: 1), right = Self(rawValue: 2), top = Self(rawValue: 4), bottom = Self(rawValue: 8)
+        static let all: Self = [.left, .right, .top, .bottom]
+    }
+
+    /// The held area while recording options are open. Windows can't be adjusted.
+    var confirmed: (rect: CGRect, isWindow: Bool)? {
+        didSet {
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private var adjust: (edges: Edges, start: CGPoint, rect: CGRect)?
+
+    func proposeArea(_ rect: CGRect) {
+        selection?.propose(SelectionResult(source: .display(displayID, rect), screen: screen, copy: false, area: rect, frozen: nil),
+                           rect: rect)
+    }
+
+    func nudgeConfirmed(by delta: CGVector) {
+        guard let confirmed, !confirmed.isWindow else { return }
+        var rect = confirmed.rect.offsetBy(dx: delta.dx, dy: delta.dy)
+        rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
+        rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
+        proposeArea(rect)
+    }
+
+    private func edges(at point: CGPoint, in rect: CGRect) -> Edges? {
+        let grab: CGFloat = 8
+        guard rect.insetBy(dx: -grab, dy: -grab).contains(point) else { return nil }
+        var edges: Edges = []
+        if abs(point.x - rect.minX) <= grab { edges.insert(.left) }
+        if abs(point.x - rect.maxX) <= grab { edges.insert(.right) }
+        if abs(point.y - rect.minY) <= grab { edges.insert(.top) }
+        if abs(point.y - rect.maxY) <= grab { edges.insert(.bottom) }
+        return edges.isEmpty ? .all : edges
+    }
+
+    private func adjusted(to point: CGPoint) -> CGRect? {
+        guard let adjust else { return nil }
+        let dx = point.x - adjust.start.x, dy = point.y - adjust.start.y
+        var rect = adjust.rect
+        if adjust.edges == .all {
+            rect.origin.x = min(max(rect.minX + dx, bounds.minX), bounds.maxX - rect.width)
+            rect.origin.y = min(max(rect.minY + dy, bounds.minY), bounds.maxY - rect.height)
+            return rect
+        }
+        var minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
+        if adjust.edges.contains(.left) { minX += dx }
+        if adjust.edges.contains(.right) { maxX += dx }
+        if adjust.edges.contains(.top) { minY += dy }
+        if adjust.edges.contains(.bottom) { maxY += dy }
+        rect = CGRect(from: CGPoint(x: minX, y: minY), to: CGPoint(x: maxX, y: maxY)).integral.intersection(bounds)
+        return rect.width >= 20 && rect.height >= 20 ? rect : nil
+    }
+
+    private func drawHandles(around rect: CGRect) {
+        let points = [
+            CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.midX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.minX, y: rect.midY), CGPoint(x: rect.maxX, y: rect.midY),
+            CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.midX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY),
+        ]
+        for point in points {
+            let dot = NSBezierPath(ovalIn: CGRect(x: point.x - 4.5, y: point.y - 4.5, width: 9, height: 9))
+            NSColor.white.setFill()
+            dot.fill()
+            NSColor.black.withAlphaComponent(0.35).setStroke()
+            dot.lineWidth = 1
+            dot.stroke()
+        }
+    }
+
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: mode == .area ? .crosshair : .pointingHand)
+        if let confirmed, !confirmed.isWindow {
+            addCursorRect(confirmed.rect.insetBy(dx: 8, dy: 8), cursor: .openHand)
+        }
     }
 
     override func updateTrackingAreas() {
@@ -264,9 +405,20 @@ final class SelectionView: NSView {
         window?.makeFirstResponder(self)
         cursor = convert(event.locationInWindow, from: nil)
         let copy = event.modifierFlags.contains(.control)
+        if let confirmed {
+            if !confirmed.isWindow, let edges = edges(at: cursor, in: confirmed.rect) {
+                adjust = (edges, cursor, confirmed.rect)
+                return
+            }
+            if confirmed.rect.contains(cursor) { return }
+            selection?.withdraw()
+        }
         if mode == .window {
             if let candidate = selection?.window(at: cursor, display: displayID) {
-                selection?.complete(SelectionResult(source: .window(candidate), screen: screen, copy: copy, area: nil, frozen: nil))
+                let display = CGDisplayBounds(displayID)
+                let rect = candidate.frame.offsetBy(dx: -display.minX, dy: -display.minY).intersection(bounds)
+                selection?.propose(SelectionResult(source: .window(candidate), screen: screen, copy: copy, area: nil, frozen: nil),
+                                   rect: rect)
             }
             return
         }
@@ -313,6 +465,10 @@ final class SelectionView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if adjust != nil {
+            if let rect = adjusted(to: convert(event.locationInWindow, from: nil)) { proposeArea(rect) }
+            return
+        }
         guard start != nil else { return }
         cursor = convert(event.locationInWindow, from: nil)
         updateDrag(event.modifierFlags)
@@ -335,6 +491,10 @@ final class SelectionView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if adjust != nil {
+            adjust = nil
+            return
+        }
         guard start != nil else { return }
         mouseDragged(with: event)
         start = nil
@@ -362,8 +522,8 @@ final class SelectionView: NSView {
             frozen = snapshot.cropping(to: CGRect(x: rect.minX * scale, y: rect.minY * scale,
                                                   width: rect.width * scale, height: rect.height * scale).integral)
         }
-        selection?.complete(SelectionResult(source: .display(displayID, rect), screen: screen, copy: copy,
-                                            area: rect, frozen: frozen))
+        selection?.propose(SelectionResult(source: .display(displayID, rect), screen: screen, copy: copy,
+                                           area: rect, frozen: frozen), rect: rect)
     }
 
     override func rightMouseDown(with event: NSEvent) { selection?.complete(nil) }
@@ -387,7 +547,9 @@ final class SelectionView: NSView {
         }
 
         var rect: CGRect = .zero
-        if mode == .window {
+        if let confirmed {
+            rect = confirmed.rect
+        } else if mode == .window {
             if pointerHere, let window = selection?.window(at: pointer, display: displayID) {
                 let display = CGDisplayBounds(displayID)
                 rect = window.frame.offsetBy(dx: -display.minX, dy: -display.minY).intersection(bounds)
@@ -407,7 +569,7 @@ final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.27).setFill()
         shade.fill()
 
-        if mode == .area, start == nil, fixedSize == nil, pointerHere {
+        if mode == .area, start == nil, fixedSize == nil, confirmed == nil, pointerHere {
             drawCrosshair(at: pointer)
         }
 
@@ -416,7 +578,9 @@ final class SelectionView: NSView {
             let outline = NSBezierPath(rect: rect.insetBy(dx: 0.5, dy: 0.5))
             outline.lineWidth = 1
             outline.stroke()
-            if mode == .area {
+            if let confirmed {
+                if !confirmed.isWindow { drawHandles(around: rect) }
+            } else if mode == .area {
                 let scale = screen.backingScaleFactor
                 let size = "\(Int((rect.width * scale).rounded())) × \(Int((rect.height * scale).rounded()))"
                 let text = switch options.purpose {
@@ -427,11 +591,11 @@ final class SelectionView: NSView {
                 }
                 drawBadge(text, center: rect.midX, top: min(rect.maxY + 7, bounds.maxY - 31))
             }
-        } else if showsHint && pointerHere {
+        } else if showsHint, pointerHere, selection?.confirmed == nil {
             drawBadge(hint, center: bounds.midX, top: bounds.maxY - 85)
         }
 
-        if options.magnifier, mode == .area, pointerHere, let snapshot {
+        if options.magnifier, mode == .area, confirmed == nil, pointerHere, let snapshot {
             drawMagnifier(at: pointer, from: snapshot)
         }
     }
