@@ -49,6 +49,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var fixedSize: CGSize {
         didSet { defaults.set([fixedSize.width, fixedSize.height], forKey: "fixedSize") }
     }
+    /// Seconds before a screenshot is taken, 0 for none.
+    @Published var selfTimer: Int {
+        didSet { defaults.set(selfTimer, forKey: "selfTimer") }
+    }
+    @Published var hideDesktopIcons: Bool {
+        didSet { defaults.set(hideDesktopIcons, forKey: "hideDesktopIcons") }
+    }
     @Published var camera: Bool {
         didSet { defaults.set(camera, forKey: "camera") }
     }
@@ -117,6 +124,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
         recordingCountdown = UserDefaults.standard.integer(forKey: "recordingCountdown")
         camera = UserDefaults.standard.bool(forKey: "camera")
+        selfTimer = UserDefaults.standard.integer(forKey: "selfTimer")
+        hideDesktopIcons = UserDefaults.standard.bool(forKey: "hideDesktopIcons")
         freezeScreen = UserDefaults.standard.bool(forKey: "freezeScreen")
         showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
         selectionAspect = UserDefaults.standard.string(forKey: "selectionAspect") ?? "free"
@@ -338,7 +347,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             menu.addItem(.separator())
         }
 
-        for action in [.picker] + Action.captureSources + [.previousArea] {
+        for action in [.picker] + Action.captureSources + [.previousArea, .scrolling, .ocr] {
             menu.addItem(menuItem(for: action))
         }
         if recordingPhase == nil {
@@ -456,6 +465,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case .picker: showPicker()
         case .record: begin(.area, purpose: .recording)
         case .previousArea: capturePreviousArea()
+        case .ocr: begin(.area, purpose: .ocr)
+        case .scrolling: begin(.area, purpose: .scrolling)
         case .showPreview:
             closePicker()
             reopenPreview()
@@ -465,9 +476,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     /// Starts a capture. Area and window choices open the selection overlay first.
-    func begin(_ action: Action, purpose: CapturePurpose = .screenshot) {
+    func begin(_ action: Action, purpose: CapturePurpose = .screenshot, coverReady: Bool = false) {
         closePicker()
         guard !captureInProgress, selection == nil, purpose != .recording || recording == nil, checkPermission() else { return }
+        if hideDesktopIcons, !coverReady, !desktopCover.isShown {
+            captureInProgress = true
+            Task {
+                await desktopCover.show()
+                captureInProgress = false
+                begin(action, purpose: purpose, coverReady: true)
+            }
+            return
+        }
         if action == .fullscreen {
             guard let screen = NSScreen.atPointer, let display = screen.displayID else {
                 showError("Couldn’t capture the display", CaptureError.noDisplay.localizedDescription)
@@ -480,7 +500,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
         var options = SelectionOptions(purpose: purpose)
         options.constraint = purpose == .screenshot || purpose == .recording ? selectionConstraint : .free
-        options.freeze = freezeScreen && (purpose == .screenshot || purpose == .ocr)
+        options.freeze = freezeScreen && (purpose == .ocr || (purpose == .screenshot && selfTimer == 0))
         options.magnifier = showMagnifier
         let selection = Selection(mode: action == .window ? .window : .area, options: options)
         self.selection = selection
@@ -491,7 +511,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             self.selection = nil
             self.hideConfirmPanel()
             if restorePreview { self.preview?.orderFrontRegardless() }
-            if let result { self.finishSelection(result, purpose: purpose) }
+            if let result { self.finishSelection(result, purpose: purpose) } else { self.releaseDesktopCover() }
         }
         if purpose == .recording || purpose == .scrolling {
             selection.onConfirm = { [weak self, weak selection] result in
@@ -544,14 +564,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case .recording:
             startRecording(result.source, screen: result.screen, format: nextRecordingFormat)
             nextRecordingFormat = .video
-        case .ocr, .scrolling: break
+        case .ocr: recognizeText(result)
+        case .scrolling: startScrolling(result)
         }
     }
 
     private func captureScreenshot(_ result: SelectionResult) {
         captureInProgress = true
         Task {
-            defer { captureInProgress = false }
+            defer {
+                captureInProgress = false
+                releaseDesktopCover()
+            }
+            guard await countdown(selfTimer, on: result.screen) else { return }
             do {
                 let capture = if let frozen = result.frozen {
                     try CaptureResult(frozen)
@@ -571,6 +596,63 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 showError("Couldn’t complete the screenshot", error.localizedDescription)
             }
         }
+    }
+
+    // MARK: Text and scrolling captures
+
+    private func recognizeText(_ result: SelectionResult) {
+        captureInProgress = true
+        Task {
+            defer {
+                captureInProgress = false
+                releaseDesktopCover()
+            }
+            do {
+                let image = if let frozen = result.frozen { frozen } else { try await ScreenCapture.image(result.source) }
+                let text = try await TextRecognizer.recognize(image).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else {
+                    showToast(symbol: "text.viewfinder", title: "No text found", detail: "Try selecting a larger area.")
+                    return
+                }
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+                let lines = text.split(separator: "\n")
+                showToast(symbol: "text.viewfinder", title: lines.count > 1 ? "Copied \(lines.count) lines of text" : "Text copied",
+                          detail: lines.first.map(String.init))
+            } catch {
+                showError("Couldn’t read the text", error.localizedDescription)
+            }
+        }
+    }
+
+    private var scrollingCapture: ScrollingCapture?
+
+    private func startScrolling(_ result: SelectionResult) {
+        guard case let .display(display, area?) = result.source else { return }
+        let session = ScrollingCapture(display: display, area: area, screen: result.screen)
+        scrollingCapture = session
+        captureInProgress = true
+        session.onFinish = { [weak self] image in
+            guard let self else { return }
+            scrollingCapture = nil
+            captureInProgress = false
+            releaseDesktopCover()
+            guard let image else { return }
+            do { show(.screenshot(try CaptureResult(image)), on: result.screen) }
+            catch { showError("Couldn’t complete the scrolling capture", error.localizedDescription) }
+        }
+        session.start()
+    }
+
+    // MARK: Desktop icons
+
+    private let desktopCover = DesktopCover()
+
+    /// Removes the desktop icon covers once nothing is being captured.
+    private func releaseDesktopCover() {
+        guard recording == nil, selection == nil, scrollingCapture == nil else { return }
+        desktopCover.hide()
     }
 
     // MARK: Confirmed area panel
@@ -734,6 +816,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             captureInProgress = false
             guard proceed, recording == nil else {
                 closeCamera()
+                releaseDesktopCover()
                 return
             }
             let recording = Recording(url: url, source: source, options: options)
@@ -744,6 +827,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 guard let self else { return }
                 self.recording = nil
                 closeCamera()
+                releaseDesktopCover()
                 self.recordingDidChange()
                 switch result {
                 case let .success(url) where format == .gif:
@@ -937,6 +1021,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case UInt16(kVK_ANSI_W): begin(.window)
         case UInt16(kVK_ANSI_R): begin(.area, purpose: .recording)
         case UInt16(kVK_ANSI_P): capturePreviousArea()
+        case UInt16(kVK_ANSI_S): begin(.area, purpose: .scrolling)
+        case UInt16(kVK_ANSI_O): begin(.area, purpose: .ocr)
+        case UInt16(kVK_ANSI_T): selfTimer = [0, 3, 5, 10].first { $0 > selfTimer } ?? 0
         default: return false
         }
         return true

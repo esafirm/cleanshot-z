@@ -90,9 +90,12 @@ enum ScreenCapture {
     }
 
     static func capture(_ source: CaptureSource) async throws -> CaptureResult {
+        try CaptureResult(await image(source))
+    }
+
+    static func image(_ source: CaptureSource) async throws -> CGImage {
         let (filter, config) = try await configuration(for: source)
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        return try CaptureResult(image)
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
     static func configuration(for source: CaptureSource) async throws -> (SCContentFilter, SCStreamConfiguration) {

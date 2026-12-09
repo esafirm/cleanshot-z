@@ -103,12 +103,36 @@ struct PickerView: View {
             mode("Area", symbol: "viewfinder", key: "A") { app.begin(.area) }
             mode("Fullscreen", symbol: "display", key: "F") { app.begin(.fullscreen) }
             mode("Window", symbol: "macwindow", key: "W") { app.begin(.window) }
+            mode("Scrolling", symbol: "arrow.down", key: "S") { app.begin(.area, purpose: .scrolling) }
+            timer
+            HUDDivider()
+            mode("OCR", symbol: "textformat", key: "O") { app.begin(.area, purpose: .ocr) }
             HUDDivider()
             mode("Recording", symbol: "video", key: "R") { app.begin(.area, purpose: .recording) }
                 .disabled(app.isRecording)
         }
         .padding(7)
         .hudPanel()
+    }
+
+    /// Self-timer for the next screenshot. Shows the delay when one is set.
+    private var timer: some View {
+        Menu {
+            Picker("Self-Timer", selection: $app.selfTimer) {
+                Text("Off").tag(0)
+                ForEach([3, 5, 10], id: \.self) { Text("\($0) Seconds").tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HUDButton(title: app.selfTimer == 0 ? "Timer" : "\(app.selfTimer)s", symbol: "timer",
+                      selected: app.selfTimer > 0, width: 84) {}
+                .allowsHitTesting(false)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Self-timer for screenshots (T)")
     }
 
     private func mode(_ title: String, symbol: String, key: String, action: @escaping () -> Void) -> some View {
@@ -526,6 +550,18 @@ struct SettingsView: View {
                 Text("Arrow keys move the pointer by one point, or ten with Shift. Hold Shift to lock the shape, Option to draw from the center, and Space to move the selection.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("Self-timer", selection: $app.selfTimer) {
+                    Text("Off").tag(0)
+                    ForEach([3, 5, 10], id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+                Toggle("Hide desktop icons while capturing", isOn: $app.hideDesktopIcons)
+            } header: {
+                Text("Capture")
+            } footer: {
+                Text("The self-timer counts down after you pick an area, window or screen, so you can open menus or hover first. The screen isn’t frozen while it runs.")
+                    .foregroundStyle(.secondary)
+            }
             Section("Shape") {
                 Picker("Area shape", selection: $app.selectionAspect) {
                     Text("Freeform").tag("free")
@@ -608,7 +644,7 @@ struct SettingsView: View {
                 }
             }
             shortcutSection("General", actions: [.picker, .record, .showPreview])
-            shortcutSection("Screenshots", actions: [.area, .window, .fullscreen, .previousArea])
+            shortcutSection("Screenshots", actions: [.area, .window, .fullscreen, .previousArea, .scrolling, .ocr])
             shortcutSection("Quick Preview", actions: Action.previewActions)
             Section {
                 HStack {

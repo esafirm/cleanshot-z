@@ -87,6 +87,8 @@ struct RecordingOptionsView: View {
             }
             .pickerStyle(.inline)
             Divider()
+            Toggle("Hide Desktop Icons", isOn: $app.hideDesktopIcons)
+            Divider()
             Button("Recording Settings…") { app.showSettings(page: "Screen Recording") }
         } label: {
             cellIcon("slider.vertical.3")
