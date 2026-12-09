@@ -2,7 +2,7 @@
 
 <img src="assets/AppIcon.png" alt="Cleanshot Z app icon" width="112">
 
-Cleanshot Z is a macOS menu bar app for screenshots and screen recordings. Capture an area, a window, or a display, then use the bottom-left Quick Preview to copy or save screenshots and play recordings.
+Cleanshot Z is a macOS menu bar app for screenshots and screen recordings. Capture an area, a window, or a display, then copy, save, annotate, pin or restore it from Quick Preview and Capture History. Its interface follows CleanShot X.
 
 ## Build and run
 
@@ -21,23 +21,38 @@ Click the viewfinder in the menu bar to start. On first capture, enable Cleansho
 | --- | --- |
 | Capture full screen under the pointer | ⌘⇧3 |
 | Capture area | ⌘⇧4 |
-| Open capture picker | ⌘⇧5 |
-| Open recording picker or stop recording | ⌘⇧2 |
+| Open the All-In-One capture bar | ⌘⇧5 |
+| Record screen, or stop recording | ⌘⇧2 |
 | Copy screenshot from Quick Preview | ⌘C |
 | Save screenshot from Quick Preview | ⌘S |
+| Annotate or edit from Quick Preview | ⌘E |
 | Hide Quick Preview | ⌘W |
 
-Open **Cleanshot Z → Settings** to change, clear, or reset shortcuts, set the capture folder, or enable system audio for recordings. If a shortcut conflicts with a macOS binding, turn off the matching entry under **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**, then click **Retry Shortcuts** in Cleanshot Z.
+Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Quick Preview and Capture History have no default and can be set in **Settings → Shortcuts**. If a shortcut conflicts with a macOS binding, turn off the matching entry under **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**, then click **Retry Shortcuts** in Cleanshot Z.
 
-## Capture and preview
+## Capture
 
-- In the capture picker, press **S** for Screenshot or **R** for Recording, then **1** for Area, **2** for Window, or **3** for Display.
-- Area and window screenshots use the macOS screen selector. Press Space to switch between area and window selection, Esc to cancel, or hold Control when you release the drag or click a window to copy it directly.
-- Click Quick Preview to focus it or assign a global **Show Quick Preview** shortcut. Use the arrow keys to move between captures. Press Esc or click the close button to hide the panel. Drag a screenshot into another app to share a PNG, or hold Option while copying to keep the preview open.
-- While recording, the menu bar shows elapsed time. Open it to stop, or press the recording shortcut again. Cleanshot Z saves recordings as H.264 MP4 files in the capture folder, which defaults to Desktop. Click a recording's thumbnail to play it in the built-in player.
+- The All-In-One bar has Area (A), Fullscreen (F), Window (W), Scrolling (S), Timer (T), OCR (O) and Recording (R). The size wells and aspect menu on the right set a ratio or fixed size for the next selection, and hold **Capture Previous Area**.
+- Area selection shows a magnifier and the size of the selection. Arrow keys move the pointer by one point, or ten with Shift. Hold Shift to lock the shape, Option to draw from the center, and Space to move the selection. Press Space before dragging to pick a window instead. Hold Control when you release to copy the capture directly.
+- **Settings → Screenshots** turns on the self-timer, freezes the screen while you select, or hides desktop icons while capturing.
+- Capture Text (OCR) copies the text in the selected area. Scrolling Capture stitches an area into one tall image while you scroll. Click Done to finish.
+
+## Recording
+
+- Pick an area, or click without dragging for the whole screen, then adjust it and choose **Record Video** (Return) or **Record GIF** (Option-Return). The options panel toggles the microphone, system audio, camera, click highlights and the cursor, and sets a countdown.
+- The recording controls pause, resume, restart and delete a recording. Stop from the controls, the menu bar or the recording shortcut. Recordings are saved as H.264 MP4 or GIF files in the export folder, which defaults to Desktop.
+- The camera bubble can be dragged anywhere. Right-click it to change its shape or size.
+
+## Quick Preview, Annotate and history
+
+- New captures appear in the Quick Access overlay. Hover for Copy and Save, pin (top left), close (top right), annotate (bottom left) and Quick Look (bottom right). Right-click for Pin to the Screen, Rotate Left, Show in Finder, Open With and Open in Mail. Drag a capture into another app to share it.
+- **Settings → General → After Capture** chooses what happens after each screenshot or recording: show the overlay, copy, save, annotate, pin or open the video editor. **Settings → Quick Access** sets the overlay's side and an auto-close delay.
+- Pinned screenshots float above other windows. Drag to move, scroll to zoom, double-click to annotate and right-click for opacity.
+- Annotate has arrows, shapes, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. The video editor trims recordings, exports MP4 or GIF and compresses them.
+- Capture History keeps a copy of every capture. Open it from the menu bar, filter by type, and press Return to restore a capture to Quick Preview or Delete to remove it. Set how long captures are kept in **Settings → General**.
 
 ## Development
 
-The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, and AVKit for playback. Run the tests with `swift test`.
+The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, AVKit for playback and editing, and Vision for text recognition. Run the tests with `swift test`.
 
 The build script reuses the local signing identity when its keychain is present in `~/Library/Application Support/Cleanshot Z/Signing`. Builds on a Mac without that keychain are ad hoc signed, so macOS may ask for screen recording permission after an update.
