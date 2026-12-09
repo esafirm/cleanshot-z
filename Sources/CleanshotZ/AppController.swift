@@ -42,6 +42,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var showMagnifier: Bool {
         didSet { defaults.set(showMagnifier, forKey: "showMagnifier") }
     }
+    /// Days to keep capture history. Zero keeps it forever, -1 turns history off.
+    @Published var historyRetention: Int {
+        didSet {
+            defaults.set(historyRetention, forKey: "historyRetention")
+            history.prune(keepingDays: historyRetention)
+            if historyRetention < 0 { history.clear() }
+        }
+    }
+    let history = CaptureHistory()
+    private var historyOverlay: HistoryOverlay?
     /// Area shape from the picker's aspect menu: "free", "fixed", or a ratio such as "16:9".
     @Published var selectionAspect: String {
         didSet { defaults.set(selectionAspect, forKey: "selectionAspect") }
@@ -129,6 +139,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         hideDesktopIcons = UserDefaults.standard.bool(forKey: "hideDesktopIcons")
         freezeScreen = UserDefaults.standard.bool(forKey: "freezeScreen")
         showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
+        historyRetention = UserDefaults.standard.object(forKey: "historyRetention") as? Int ?? 30
         selectionAspect = UserDefaults.standard.string(forKey: "selectionAspect") ?? "free"
         let fixed = UserDefaults.standard.array(forKey: "fixedSize") as? [Double] ?? [800, 600]
         fixedSize = CGSize(width: fixed.first ?? 800, height: fixed.last ?? 600)
@@ -145,6 +156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         shortcuts.onPress = { [weak self] action in self?.perform(action) }
+        history.prune(keepingDays: historyRetention)
         refreshShortcuts()
         #if DEBUG
         if let demo = ProcessInfo.processInfo.environment["CLEANSHOTZ_DEMO"] { showDemo(demo) }
@@ -253,6 +265,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 document.tool = .crop
                 document.cropDraft = CGRect(x: 80, y: 60, width: 1000, height: 640)
             }
+        case "history":
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("demo-history-\(UUID().uuidString)")
+            let demoHistory = CaptureHistory(folder: folder)
+            for path in env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":") ?? [] {
+                if let data = FileManager.default.contents(atPath: String(path)), let result = try? CaptureResult(png: data) {
+                    demoHistory.add(.screenshot(result))
+                }
+            }
+            let overlay = HistoryOverlay(history: demoHistory, on: NSScreen.main)
+            overlay.model.move(by: 1)
+            historyOverlay = overlay
+            overlay.show()
         case "pin":
             guard let path = env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":").last,
                   let data = FileManager.default.contents(atPath: String(path)),
@@ -379,6 +403,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let recent = menuItem(for: .showPreview, title: items.count > 1 ? "Show Quick Preview (\(items.count))" : nil)
         recent.isEnabled = currentItem != nil
         menu.addItem(recent)
+        menu.addItem(menuItem(for: .history))
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings as () -> Void), keyEquivalent: ",")
         settings.target = self
@@ -490,6 +515,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case .showPreview:
             closePicker()
             reopenPreview()
+        case .history: toggleHistory()
         case .area, .window, .fullscreen: begin(action)
         default: break
         }
@@ -1068,7 +1094,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return panel
     }
 
-    private func show(_ item: PreviewItem, on screen: NSScreen?) {
+    private func show(_ item: PreviewItem, on screen: NSScreen?, record: Bool = true) {
+        if record, historyRetention >= 0 { history.add(item) }
         items.append(item)
         itemIndex = items.count - 1
         showPreview(on: screen)
@@ -1376,6 +1403,68 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         pin.show()
         // Pinned images are part of the screen, so later captures include them.
         ScreenCapture.includedWindowIDs.insert(pin.windowID)
+    }
+
+    // MARK: History
+
+    func toggleHistory() {
+        closePicker()
+        if let historyOverlay, historyOverlay.isVisible {
+            historyOverlay.close()
+            self.historyOverlay = nil
+            return
+        }
+        let overlay = HistoryOverlay(history: history, on: NSScreen.atPointer)
+        overlay.model.onClose = { [weak self] in
+            self?.historyOverlay?.close()
+            self?.historyOverlay = nil
+        }
+        overlay.model.onRestore = { [weak self] entry in
+            self?.historyOverlay?.close()
+            self?.historyOverlay = nil
+            self?.restore(entry)
+        }
+        historyOverlay = overlay
+        overlay.show()
+    }
+
+    func confirmClearHistory() {
+        let alert = NSAlert()
+        alert.messageText = "Clear capture history?"
+        alert.informativeText = "This removes the copies of \(history.entries.count) captures. Files you saved aren’t touched."
+        alert.addButton(withTitle: "Clear History")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        if alert.runModal() == .alertFirstButtonReturn {
+            history.clear()
+            objectWillChange.send()
+        }
+    }
+
+    /// Puts a history entry back into Quick Preview.
+    func restore(_ entry: HistoryEntry) {
+        let url = history.url(for: entry)
+        let screen = NSScreen.atPointer
+        switch entry.kind {
+        case .screenshot:
+            do {
+                let type = UTType(filenameExtension: url.pathExtension) ?? .png
+                show(.screenshot(try CaptureResult(data: Data(contentsOf: url), type: type, filename: entry.name)),
+                     on: screen, record: false)
+            } catch {
+                showError("Couldn’t restore the capture", error.localizedDescription)
+            }
+        case .gif:
+            do {
+                show(.screenshot(try loadGIF(url)), on: screen, record: false)
+            } catch {
+                showError("Couldn’t restore the capture", error.localizedDescription)
+            }
+        case .video:
+            Task { @MainActor in
+                self.show(.recording(await VideoPreview.load(url)), on: screen, record: false)
+            }
+        }
     }
 
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }

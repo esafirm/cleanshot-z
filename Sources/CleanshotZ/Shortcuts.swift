@@ -2,11 +2,11 @@ import AppKit
 import Carbon
 
 enum Action: String, CaseIterable, Codable, Identifiable {
-    case area, fullscreen, window, picker, record, showPreview, copy, save, annotate, dismiss, previousArea, ocr, scrolling
+    case area, fullscreen, window, picker, record, showPreview, copy, save, annotate, dismiss, previousArea, ocr, scrolling, history
 
     static let captureActions: [Self] = [.area, .fullscreen, .window, .picker, .record, .previousArea, .ocr, .scrolling]
     static let captureSources: [Self] = [.area, .window, .fullscreen]
-    static let globalActions = captureActions + [.showPreview]
+    static let globalActions = captureActions + [.showPreview, .history]
     static let previewActions: [Self] = [.copy, .save, .annotate, .dismiss]
     var id: Self { self }
 
@@ -25,6 +25,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .previousArea: "Capture Previous Area"
         case .ocr: "Capture Text"
         case .scrolling: "Scrolling Capture"
+        case .history: "Capture History"
         }
     }
 
@@ -43,6 +44,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .previousArea: "arrow.counterclockwise.square"
         case .ocr: "text.viewfinder"
         case .scrolling: "arrow.down.to.line"
+        case .history: "clock.arrow.circlepath"
         }
     }
 }

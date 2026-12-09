@@ -536,6 +536,25 @@ struct SettingsView: View {
                 LabeledContent("Navigate captures", value: "← →")
                 LabeledContent("Keep open after copying", value: "Hold ⌥")
             }
+            Section {
+                Picker("Keep captures", selection: $app.historyRetention) {
+                    Text("Off").tag(-1)
+                    Text("1 day").tag(1)
+                    Text("1 week").tag(7)
+                    Text("1 month").tag(30)
+                    Text("Forever").tag(0)
+                }
+                LabeledContent("\(app.history.entries.count) captures") {
+                    Button("Show History", action: app.toggleHistory)
+                    Button("Clear…", role: .destructive, action: app.confirmClearHistory)
+                        .disabled(app.history.entries.isEmpty)
+                }
+            } header: {
+                Text("Capture History")
+            } footer: {
+                Text("A copy of every capture is kept so you can restore it to Quick Preview later.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -643,7 +662,7 @@ struct SettingsView: View {
                     Button("Retry Shortcuts", action: app.refreshShortcuts)
                 }
             }
-            shortcutSection("General", actions: [.picker, .record, .showPreview])
+            shortcutSection("General", actions: [.picker, .record, .showPreview, .history])
             shortcutSection("Screenshots", actions: [.area, .window, .fullscreen, .previousArea, .scrolling, .ocr])
             shortcutSection("Quick Preview", actions: Action.previewActions)
             Section {
