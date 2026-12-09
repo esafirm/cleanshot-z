@@ -42,6 +42,19 @@ final class CompressionTests: XCTestCase {
         XCTAssertEqual(duration, 1, accuracy: 0.2)
     }
 
+    /// Pausing a recording leaves one file per stretch, which are joined when it stops.
+    @MainActor
+    func testRecordingSegmentsJoinIntoOneVideo() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("1.mp4"), second = folder.appendingPathComponent("2.mp4")
+        try await writeNoiseVideo(to: first)
+        try await writeNoiseVideo(to: second)
+        let output = try await Recording.join([first, second], into: folder.appendingPathComponent("out.mp4"))
+        let duration = try await AVURLAsset(url: output).load(.duration).seconds
+        XCTAssertEqual(duration, 2, accuracy: 0.2)
+    }
+
     func testVideoExportTrimsAndHalvesResolution() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

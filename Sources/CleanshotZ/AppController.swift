@@ -44,6 +44,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var compressionReduction: Double {
         didSet { defaults.set(compressionReduction, forKey: "compressionReduction") }
     }
+    /// Seconds of countdown before a recording starts, 0 for none.
+    @Published var recordingCountdown: Int {
+        didSet { defaults.set(recordingCountdown, forKey: "recordingCountdown") }
+    }
 
     /// Slider binding that snaps to 5% steps without drawing a tick for each one.
     var snappedReduction: Binding<Double> {
@@ -80,12 +84,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     var demoElapsed: String?
     #endif
 
+    var recordingHasStarted: Bool { recording?.hasRecorded ?? false }
+
     var recordingElapsed: String {
         #if DEBUG
         if let demoElapsed { return demoElapsed }
         #endif
-        let elapsed = recording.flatMap { $0.startedAt?.duration(to: .now) } ?? .zero
-        return elapsed.formatted(.time(pattern: .minuteSecond))
+        return (recording?.elapsed ?? .zero).formatted(.time(pattern: .minuteSecond))
     }
 
     override init() {
@@ -95,6 +100,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         showsCursor = UserDefaults.standard.object(forKey: "showsCursor") as? Bool ?? true
         showsClicks = UserDefaults.standard.bool(forKey: "showsClicks")
         compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
+        recordingCountdown = UserDefaults.standard.integer(forKey: "recordingCountdown")
         super.init()
         if let path = defaults.string(forKey: "outputFolder") {
             outputFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -133,11 +139,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showStage(size: CGSize(width: 860, height: 220), backdrop: backdrop) {
                 PickerView(app: self).frame(width: 780, height: 120)
             }
+        case "countdown":
+            let model = CountdownModel(total: 3)
+            model.remaining = 3
+            model.progress = 0.3
+            showStage(size: CGSize(width: 420, height: 320), backdrop: backdrop) {
+                CountdownView(model: model).frame(width: 240, height: 260)
+            }
+        case "toast":
+            showStage(size: CGSize(width: 480, height: 160), backdrop: backdrop) {
+                ToastView(symbol: "text.viewfinder", title: "Text copied", detail: "Ship the capture history before Friday")
+                    .frame(width: 440, height: 100)
+            }
         case "recording":
             demoElapsed = "1:24"
             recordingPhase = .recording
             showStage(size: CGSize(width: 480, height: 180), backdrop: backdrop) {
-                RecordingControlsView(app: self).frame(width: 220, height: 84)
+                RecordingControlsView(app: self).frame(width: 300, height: 84)
             }
         case "preview", "preview-hover":
             alwaysShowPreviewControls = demo == "preview-hover"
@@ -262,13 +280,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if let recordingPhase {
             let title: String
             switch recordingPhase {
-            case .starting: title = "Cancel Recording"
-            case .recording: title = "Stop Recording"
+            case .starting: title = recordingHasStarted ? "Stop Recording" : "Cancel Recording"
+            case .recording, .paused: title = "Stop Recording"
             case .stopping: title = "Saving Recording…"
             }
             let stop = menuItem(for: .record, title: title)
             stop.isEnabled = recordingPhase != .stopping
             menu.addItem(stop)
+            let paused = recordingPhase == .paused
+            menu.addItem(actionItem(paused ? "Resume Recording" : "Pause Recording", symbol: paused ? "play.fill" : "pause.fill",
+                                    enabled: recordingPhase == .recording || paused,
+                                    action: paused ? #selector(resumeRecording) : #selector(pauseRecording)))
+            menu.addItem(actionItem("Restart Recording", symbol: "arrow.counterclockwise",
+                                    enabled: recordingPhase == .recording || paused, action: #selector(restartRecording)))
+            menu.addItem(actionItem("Delete Recording", symbol: "trash", enabled: recordingPhase != .stopping,
+                                    action: #selector(deleteRecording)))
             menu.addItem(.separator())
         }
 
@@ -295,6 +321,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         statusItem?.menu = menu
     }
 
+    private func actionItem(_ title: String, symbol: String, enabled: Bool = true, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.isEnabled = enabled
+        return item
+    }
+
     private func menuItem(for action: Action, title: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title ?? action.title, action: #selector(menuCapture(_:)), keyEquivalent: "")
         item.target = self
@@ -318,7 +352,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     private func updateRecordingTime() {
-        let elapsed = recording.flatMap { $0.startedAt?.duration(to: .now) }
+        let elapsed = recording.flatMap { $0.hasRecorded ? $0.elapsed : nil }
         let title = elapsed?.formatted(.time(pattern: .minuteSecond(padMinuteToLength: 2))) ?? ""
         statusItem?.button?.attributedTitle = NSAttributedString(
             string: title, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)]
@@ -349,7 +383,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             return
         }
         if recordingControls != nil { return }
-        let size = CGSize(width: 220, height: 84)
+        let size = CGSize(width: 300, height: 84)
         let panel = makePanel(size: size)
         panel.title = "Recording Controls"
         panel.hasShadow = false
@@ -516,36 +550,86 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     private func startRecording(_ source: CaptureSource, screen: NSScreen?) {
         let url = outputFolder.appendingPathComponent(captureFilename("Recording", extension: "mp4"))
-        let recording = Recording(url: url)
-        self.recording = recording
-        recordingScreen = screen
-        recording.onChange = { [weak self] in self?.recordingDidChange() }
-        recording.onFinish = { [weak self] result in
-            guard let self else { return }
-            self.recording = nil
-            self.recordingDidChange()
-            switch result {
-            case let .success(url):
-                if !quitAfterRecording {
-                    Task {
-                        let video = await VideoPreview.load(url)
-                        self.show(.recording(video), on: screen)
-                    }
-                }
-            case let .failure(error):
-                showError("Couldn’t save the recording", error.localizedDescription)
-            }
-            if quitAfterRecording { NSApp.reply(toApplicationShouldTerminate: true) }
-        }
-        recordingDidChange()
         let options = RecordingOptions(systemAudio: systemAudio, microphone: microphone,
                                        showsCursor: showsCursor, showsClicks: showsClicks)
+        captureInProgress = true
         Task {
             var options = options
             if options.microphone, !(await microphoneAllowed()) { options.microphone = false }
-            await recording.start(source, options: options)
+            let proceed = await countdown(recordingCountdown, on: screen)
+            captureInProgress = false
+            guard proceed, recording == nil else { return }
+            let recording = Recording(url: url, source: source, options: options)
+            self.recording = recording
+            recordingScreen = screen
+            recording.onChange = { [weak self] in self?.recordingDidChange() }
+            recording.onFinish = { [weak self] result in
+                guard let self else { return }
+                self.recording = nil
+                self.recordingDidChange()
+                switch result {
+                case let .success(url):
+                    if !quitAfterRecording {
+                        Task {
+                            let video = await VideoPreview.load(url)
+                            self.show(.recording(video), on: screen)
+                        }
+                    }
+                case let .failure(error):
+                    showError("Couldn’t save the recording", error.localizedDescription)
+                case nil:
+                    break
+                }
+                if quitAfterRecording { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+            recordingDidChange()
+            await recording.start()
         }
     }
+
+    /// Shows a countdown in the middle of the screen. Returns false when Esc cancels it.
+    func countdown(_ seconds: Int, on screen: NSScreen?) async -> Bool {
+        guard seconds > 0 else { return true }
+        let model = CountdownModel(total: seconds)
+        let size = CGSize(width: 240, height: 260)
+        let panel = makePanel(size: size)
+        panel.title = "Countdown"
+        panel.hasShadow = false
+        panel.level = .screenSaver
+        let content = ClickThroughHostingView(rootView: CountdownView(model: model))
+        content.sizingOptions = []
+        panel.contentView = content
+        if let frame = (screen ?? NSScreen.atPointer)?.frame {
+            panel.setFrameOrigin(CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
+        }
+        final class Flag { var cancelled = false }
+        let flag = Flag()
+        panel.onKey = { event in
+            guard event.keyCode == UInt16(kVK_Escape) else { return false }
+            flag.cancelled = true
+            return true
+        }
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.orderOut(nil) }
+        let start = ContinuousClock.now
+        let total = Duration.seconds(seconds)
+        while !flag.cancelled {
+            let elapsed = start.duration(to: .now)
+            if elapsed >= total { break }
+            let left = total - elapsed
+            model.remaining = Int(left.components.seconds) + (left.components.attoseconds > 0 ? 1 : 0)
+            withAnimation(.linear(duration: 0.05)) {
+                model.progress = elapsed / total
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return !flag.cancelled
+    }
+
+    @objc func pauseRecording() { recording?.pause() }
+    @objc func resumeRecording() { recording?.resume() }
+    @objc func restartRecording() { recording?.restart() }
+    @objc func deleteRecording() { recording?.discard() }
 
     /// Asks for microphone access the first time. If access was denied earlier, offers System Settings
     /// and records without the microphone.

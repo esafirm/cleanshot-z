@@ -8,9 +8,9 @@ final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
 
 // MARK: - HUD building blocks
 
-private let recordRed = Color(red: 1, green: 0.27, blue: 0.23)
+let recordRed = Color(red: 1, green: 0.27, blue: 0.23)
 
-private extension View {
+extension View {
     /// Neutral dark glass used by every on-screen control: graphite fill over a blur,
     /// a light top edge, a dark outer hairline and a soft drop shadow.
     func hudPanel(radius: CGFloat = 20) -> some View {
@@ -29,7 +29,7 @@ private extension View {
     }
 }
 
-private struct PressableStyle: ButtonStyle {
+struct PressableStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
@@ -38,7 +38,7 @@ private struct PressableStyle: ButtonStyle {
     }
 }
 
-private struct HUDButton: View {
+struct HUDButton: View {
     let title: String
     let symbol: String
     var selected = false
@@ -76,7 +76,7 @@ private struct HUDButton: View {
     }
 }
 
-private struct HUDDivider: View {
+struct HUDDivider: View {
     var body: some View {
         Rectangle().fill(.white.opacity(0.13)).frame(width: 1, height: 36).padding(.horizontal, 6)
     }
@@ -166,47 +166,183 @@ struct PickerView: View {
 
 // MARK: - Recording controls
 
+/// CleanShot's compact black pill: stop and timer, then pause, restart and delete, split by dividers.
 struct RecordingControlsView: View {
     @ObservedObject var app: AppController
 
     var body: some View {
         let phase = app.recordingPhase
-        let color = phase == .recording ? recordRed : Color.white.opacity(0.7)
-        Button(action: app.stopRecording) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().strokeBorder(color, lineWidth: 2)
-                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: 8, height: 8)
+        HStack(spacing: 0) {
+            Button(action: app.stopRecording) {
+                HStack(spacing: 9) {
+                    ZStack {
+                        Circle().strokeBorder(stopColor(phase), lineWidth: 2)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous).fill(stopColor(phase)).frame(width: 8, height: 8)
+                    }
+                    .frame(width: 22, height: 22)
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        Text(label(for: phase))
+                            .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(stopColor(phase))
+                            .contentTransition(.numericText())
+                    }
+                    .frame(minWidth: 40, alignment: .leading)
                 }
-                .frame(width: 22, height: 22)
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Text(label(for: phase))
-                        .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(color)
-                        .contentTransition(.numericText())
-                }
+                .padding(.leading, 12)
+                .padding(.trailing, 14)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 16)
-            .frame(height: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(PressableStyle())
+            .disabled(phase == .stopping)
+            .accessibilityLabel(phase == .starting && !app.recordingHasStarted ? "Cancel recording" : "Stop recording")
+            .help(phase == .starting && !app.recordingHasStarted ? "Cancel recording" : "Stop and save the recording")
+
+            divider
+            segment(phase == .paused ? "play.fill" : "pause.fill",
+                    title: phase == .paused ? "Resume recording" : "Pause recording",
+                    action: phase == .paused ? app.resumeRecording : app.pauseRecording)
+                .disabled(phase != .recording && phase != .paused)
+            divider
+            segment("arrow.counterclockwise", title: "Restart recording", action: app.restartRecording)
+                .disabled(phase != .recording && phase != .paused)
+            divider
+            segment("trash", title: "Delete recording", action: app.deleteRecording)
+                .disabled(phase == .stopping)
         }
-        .buttonStyle(PressableStyle())
-        .disabled(phase == .stopping)
-        .hudPanel(radius: 22)
+        .frame(height: 44)
+        .background {
+            Capsule(style: .continuous).fill(Color(white: 0.08))
+                .overlay { Capsule(style: .continuous).strokeBorder(.white.opacity(0.1)) }
+                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+        }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
-        .accessibilityLabel(phase == .starting ? "Cancel recording" : "Stop recording")
-        .help(phase == .starting ? "Cancel recording" : "Stop recording")
+        .animation(.easeOut(duration: 0.15), value: phase)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(.white.opacity(0.12)).frame(width: 1).frame(maxHeight: .infinity)
+    }
+
+    private func segment(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 42)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RecordingSegmentStyle())
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private func stopColor(_ phase: Recording.Phase?) -> Color {
+        switch phase {
+        case .recording: recordRed
+        case .paused: .orange
+        default: .white.opacity(0.7)
+        }
     }
 
     private func label(for phase: Recording.Phase?) -> String {
         switch phase {
-        case .starting: "Starting…"
+        case .starting where !app.recordingHasStarted: "Starting…"
         case .stopping: "Saving…"
         default: app.recordingElapsed
         }
+    }
+}
+
+private struct RecordingSegmentStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
+            .background(.white.opacity(hovering && isEnabled ? 0.08 : 0))
+            .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Countdown
+
+@MainActor
+final class CountdownModel: ObservableObject {
+    let total: Int
+    @Published var remaining: Int
+    @Published var progress: Double = 0
+
+    init(total: Int) {
+        self.total = total
+        remaining = total
+    }
+}
+
+/// Big number with a draining ring, shown before a timed screenshot or a recording starts.
+struct CountdownView: View {
+    @ObservedObject var model: CountdownModel
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.15), lineWidth: 5)
+                Circle()
+                    .trim(from: 0, to: 1 - model.progress)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text(verbatim: "\(model.remaining)")
+                    .font(.system(size: 54, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText(countsDown: true))
+            }
+            .frame(width: 104, height: 104)
+            Text("Esc to cancel")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+                .padding(.top, 8)
+        }
+        .padding(22)
+        .hudPanel(radius: 28)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
+        .animation(.snappy, value: model.remaining)
+    }
+}
+
+// MARK: - Toast
+
+/// Short confirmation pill, like CleanShot's "Text copied" notice.
+struct ToastView: View {
+    let symbol: String
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                if let detail {
+                    Text(detail).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                }
+            }
+            .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
+        .frame(maxWidth: 360)
+        .hudPanel(radius: 24)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -355,6 +491,17 @@ struct SettingsView: View {
                 Text("Audio")
             } footer: {
                 Text("You can also switch these in the capture picker before each recording.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Countdown", selection: $app.recordingCountdown) {
+                    Text("Off").tag(0)
+                    ForEach([3, 5, 10], id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+            } header: {
+                Text("Start")
+            } footer: {
+                Text("Counts down in the middle of the screen before recording starts. Press Esc to cancel.")
                     .foregroundStyle(.secondary)
             }
             Section("Pointer") {
