@@ -82,6 +82,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var recordingScreen: NSScreen?
     private var cameraBubble: CameraBubble?
     private var annotators: [AnnotateWindow] = []
+    private var pins: [PinWindow] = []
     private var videoEditors: [VideoEditorWindow] = []
     private var quickLookURL: URL?
     private var selection: Selection?
@@ -252,6 +253,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 document.tool = .crop
                 document.cropDraft = CGRect(x: 80, y: 60, width: 1000, height: 640)
             }
+        case "pin":
+            guard let path = env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":").last,
+                  let data = FileManager.default.contents(atPath: String(path)),
+                  let result = try? CaptureResult(png: data) else { break }
+            pin(result, on: NSScreen.main)
         case "color-picker":
             guard let image = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() else { break }
             let document = AnnotationDocument(image: image)
@@ -1259,28 +1265,117 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             panel.orderOut(nil)
             return
         }
-        let url: URL
-        switch currentItem {
-        case let .screenshot(result):
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Quick Look", isDirectory: true)
-            url = folder.appendingPathComponent(result.filename)
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
-            } catch {
-                showError("Couldn’t preview the screenshot", error.localizedDescription)
-                return
-            }
-        case let .recording(video):
-            url = video.url
-        case nil:
-            return
-        }
+        guard let url = currentFile(failure: "Couldn’t preview the screenshot") else { return }
         quickLookURL = url
         NSApp.activate()
         panel.dataSource = self
         panel.reloadData()
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// The current capture as a file, written to a temporary folder for unsaved screenshots.
+    private func currentFile(failure: String) -> URL? {
+        switch currentItem {
+        case let .screenshot(result):
+            do {
+                return try result.temporaryFile()
+            } catch {
+                showError(failure, error.localizedDescription)
+                return nil
+            }
+        case let .recording(video): return video.url
+        case nil: return nil
+        }
+    }
+
+    /// Apps for the current capture's Open With menu, the default app first.
+    var openWithApps: [URL] {
+        switch currentItem {
+        case let .screenshot(result): OpenWith.apps(for: result.type)
+        case .recording: OpenWith.apps(for: .mpeg4Movie)
+        case nil: []
+        }
+    }
+
+    func openCurrent(with app: URL) {
+        guard let url = currentFile(failure: "Couldn’t open the capture") else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func mailCurrent() {
+        guard let url = currentFile(failure: "Couldn’t attach the capture"),
+              let service = NSSharingService(named: .composeEmail) else { return }
+        service.perform(withItems: [url])
+    }
+
+    /// Saves an unsaved screenshot to the capture folder, then shows the file in Finder.
+    func showCurrentInFinder() {
+        switch currentItem {
+        case let .screenshot(result) where result.fileURL == nil:
+            let url = outputFolder.appendingPathComponent(result.filename)
+            do {
+                if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
+            } catch {
+                showError("Couldn’t save the screenshot", error.localizedDescription)
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            removeCurrentPreview()
+        case let .screenshot(result): NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
+        case let .recording(video): NSWorkspace.shared.activateFileViewerSelecting([video.url])
+        case nil: break
+        }
+    }
+
+    func rotateCurrentLeft() {
+        guard case let .screenshot(result) = currentItem, result.type != .gif else { return }
+        do {
+            items[itemIndex] = .screenshot(try result.rotatedLeft())
+            resizePreview()
+        } catch {
+            showError("Couldn’t rotate the screenshot", error.localizedDescription)
+        }
+    }
+
+    /// Moves the current screenshot out of Quick Preview into a floating window above everything.
+    func pinCurrent() {
+        guard case let .screenshot(result) = currentItem, result.type != .gif else { return }
+        pin(result, on: preview?.screen ?? NSScreen.atPointer)
+        removeCurrentPreview()
+    }
+
+    func pin(_ result: CaptureResult, on screen: NSScreen?) {
+        let pin = PinWindow(result: result, on: screen)
+        pin.onCopy = { [weak self] result in
+            do {
+                try self?.copyToClipboard(result.data, type: result.pasteboardType)
+            } catch {
+                self?.showError("Couldn’t copy the screenshot", error.localizedDescription)
+            }
+        }
+        pin.onSave = { [weak self] result in
+            guard let self else { return }
+            let url = outputFolder.appendingPathComponent(result.filename)
+            do {
+                if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
+                showToast(symbol: "checkmark.circle.fill", title: "Saved", detail: url.lastPathComponent)
+            } catch {
+                showError("Couldn’t save the screenshot", error.localizedDescription)
+            }
+        }
+        pin.onAnnotate = { [weak self] result in
+            self?.items.append(.screenshot(result))
+            self?.itemIndex = (self?.items.count ?? 1) - 1
+            self?.annotate(result)
+        }
+        pin.onClose = { [weak self] pin in
+            ScreenCapture.includedWindowIDs.remove(pin.windowID)
+            self?.pins.removeAll { $0 === pin }
+        }
+        pins.append(pin)
+        pin.show()
+        // Pinned images are part of the screen, so later captures include them.
+        ScreenCapture.includedWindowIDs.insert(pin.windowID)
     }
 
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }

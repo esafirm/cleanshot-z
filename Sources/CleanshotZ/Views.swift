@@ -800,25 +800,31 @@ struct PreviewView: View {
             }
             VStack {
                 HStack {
-                    cornerButton("Remove from Quick Preview", symbol: "trash", action: app.removeCurrentPreview)
+                    if canPin {
+                        cornerButton("Pin to the Screen", symbol: "pin.fill", action: app.pinCurrent)
+                    }
                     Spacer()
                     if app.items.count > 1 { pager }
                     Spacer()
-                    cornerButton(app.bindings[.dismiss].map { "Hide Quick Preview (\($0.glyphs))" } ?? "Hide Quick Preview",
-                                 symbol: "xmark", action: app.hidePreview)
+                    cornerButton("Close", symbol: "xmark", action: app.removeCurrentPreview)
                 }
                 Spacer()
                 HStack(spacing: 6) {
                     if !isGIF {
                         cornerButton(editHelp, symbol: "pencil", action: { app.usePreview(.annotate) })
                     }
-                    cornerButton("Quick Look (Space)", symbol: "eye", action: app.quickLook)
                     Spacer(minLength: 4)
                     infoBadge
+                    Spacer(minLength: 4)
+                    cornerButton("Quick Look (Space)", symbol: "eye.fill", action: app.quickLook)
                 }
             }
             .padding(8)
         }
+    }
+
+    private var canPin: Bool {
+        if case let .screenshot(result) = app.currentItem { result.type != .gif } else { false }
     }
 
     private var isGIF: Bool {
@@ -902,24 +908,39 @@ struct PreviewView: View {
         .help(title)
     }
 
+    /// CleanShot's Quick Access menu.
     @ViewBuilder
     private var contextMenu: some View {
         switch app.currentItem {
         case let .screenshot(result):
-            Button("Copy") { app.usePreview(.copy) }
-            Button(result.fileURL == nil ? "Save" : "Show in Finder") { app.usePreview(.save) }
-            if result.type != .gif { Button("Annotate…") { app.usePreview(.annotate) } }
+            if result.type != .gif {
+                Button("Open Annotation Tool…", systemImage: "pencil") { app.usePreview(.annotate) }
+                Button("Pin to the Screen", systemImage: "pin.fill", action: app.pinCurrent)
+                Button("Rotate Left", systemImage: "rotate.left.fill", action: app.rotateCurrentLeft)
+                Divider()
+            }
         case .recording:
-            Button("Play") { app.usePreview(.copy) }
-            Button("Show in Finder") { app.usePreview(.save) }
-            Button("Edit Video…") { app.usePreview(.annotate) }
+            Button("Open Video Editor…", systemImage: "film") { app.usePreview(.annotate) }
+            Divider()
         case nil:
             EmptyView()
         }
         Button("Quick Look", action: app.quickLook)
         Divider()
-        Button("Hide Quick Preview", action: app.hidePreview)
-        Button("Remove from Quick Preview", action: app.removeCurrentPreview)
+        Button("Show in Finder", action: app.showCurrentInFinder)
+        Menu("Open With") {
+            ForEach(app.openWithApps, id: \.self) { url in
+                Button {
+                    app.openCurrent(with: url)
+                } label: {
+                    Label { Text(OpenWith.name(url)) } icon: { Image(nsImage: OpenWith.icon(url)) }
+                }
+            }
+        }
+        Button("Open in Mail…", action: app.mailCurrent)
+        Divider()
+        Button("Temporarily Hide", action: app.hidePreview)
+        Button("Close", action: app.removeCurrentPreview)
     }
 }
 
