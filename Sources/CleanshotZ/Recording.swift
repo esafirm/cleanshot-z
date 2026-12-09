@@ -1,6 +1,14 @@
 import AVFoundation
 import ScreenCaptureKit
 
+/// What a recording includes besides the picture. Chosen in the picker before recording.
+struct RecordingOptions {
+    var systemAudio = false
+    var microphone = false
+    var showsCursor = true
+    var showsClicks = false
+}
+
 @MainActor
 final class Recording: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
     enum Phase { case starting, recording, stopping }
@@ -16,11 +24,13 @@ final class Recording: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
 
     init(url: URL) { self.url = url }
 
-    func start(_ source: CaptureSource, systemAudio: Bool) async {
+    func start(_ source: CaptureSource, options: RecordingOptions) async {
         do {
             let (filter, config) = try await ScreenCapture.configuration(for: source)
-            config.showsCursor = true
-            config.capturesAudio = systemAudio
+            config.showsCursor = options.showsCursor
+            config.showMouseClicks = options.showsCursor && options.showsClicks
+            config.capturesAudio = options.systemAudio
+            config.captureMicrophone = options.microphone
             config.excludesCurrentProcessAudio = true
             config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
 

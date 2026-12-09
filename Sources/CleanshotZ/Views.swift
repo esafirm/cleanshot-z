@@ -44,6 +44,7 @@ private struct HUDButton: View {
     var selected = false
     var tint: Color = .white
     var selectedFill: Color = .white.opacity(0.16)
+    var width: CGFloat = 78
     let action: () -> Void
     @State private var hovering = false
 
@@ -60,7 +61,7 @@ private struct HUDButton: View {
                     .lineLimit(1)
             }
             .foregroundStyle(.white.opacity(hovering || selected ? 1 : 0.82))
-            .frame(width: 78, height: 62)
+            .frame(width: width, height: 62)
             .background {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(selected ? selectedFill : .white.opacity(hovering ? 0.09 : 0))
@@ -103,6 +104,44 @@ struct PickerView: View {
     private var isRecording: Bool { app.pickerKind == .recording }
 
     private var bar: some View {
+        HStack(spacing: 10) {
+            modes
+            if isRecording {
+                recordingOptions
+                    .transition(.scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
+            }
+        }
+    }
+
+    /// Toggles for what the next recording includes, like CleanShot's recording panel.
+    private var recordingOptions: some View {
+        HStack(spacing: 2) {
+            optionToggle("Mic", on: "mic.fill", off: "mic.slash", value: $app.microphone,
+                         help: "Record the microphone")
+            optionToggle("Audio", on: "speaker.wave.2.fill", off: "speaker.slash", value: $app.systemAudio,
+                         help: "Record system audio")
+            optionToggle("Cursor", on: "cursorarrow", off: "cursorarrow.slash", value: $app.showsCursor,
+                         help: "Show the pointer in the recording")
+            optionToggle("Clicks", on: "cursorarrow.click.2", off: "cursorarrow.click", value: $app.showsClicks,
+                         help: "Highlight mouse clicks")
+                .disabled(!app.showsCursor)
+                .opacity(app.showsCursor ? 1 : 0.4)
+        }
+        .padding(7)
+        .hudPanel()
+    }
+
+    private func optionToggle(_ title: String, on: String, off: String, value: Binding<Bool>, help: String) -> some View {
+        HUDButton(title: title, symbol: value.wrappedValue ? on : off, selected: value.wrappedValue,
+                  tint: value.wrappedValue ? .white : .white.opacity(0.5), width: 64) {
+            value.wrappedValue.toggle()
+        }
+        .accessibilityLabel(help)
+        .accessibilityValue(value.wrappedValue ? "On" : "Off")
+        .help("\(help): \(value.wrappedValue ? "on" : "off")")
+    }
+
+    private var modes: some View {
         HStack(spacing: 2) {
             ForEach(Array(Action.captureSources.enumerated()), id: \.element) { index, action in
                 let name = action == .fullscreen ? "Fullscreen" : action == .window ? "Window" : "Area"
@@ -119,16 +158,6 @@ struct PickerView: View {
                 app.pickerKind = isRecording ? .screenshot : .recording
             }
             .help(isRecording ? "Back to screenshots (S)" : "Record the screen (R)")
-            if isRecording {
-                HUDButton(title: "Audio", symbol: app.systemAudio ? "speaker.wave.2.fill" : "speaker.slash",
-                          selected: app.systemAudio) {
-                    app.systemAudio.toggle()
-                }
-                .accessibilityLabel("Include system audio")
-                .accessibilityValue(app.systemAudio ? "On" : "Off")
-                .help(app.systemAudio ? "System audio is recorded" : "System audio is off")
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
-            }
         }
         .padding(7)
         .hudPanel()
@@ -319,8 +348,19 @@ struct SettingsView: View {
 
     private var recording: some View {
         Form {
-            Section("Audio") {
+            Section {
+                Toggle("Record microphone", isOn: $app.microphone)
                 Toggle("Record system audio", isOn: $app.systemAudio)
+            } header: {
+                Text("Audio")
+            } footer: {
+                Text("You can also switch these in the capture picker before each recording.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Pointer") {
+                Toggle("Show cursor", isOn: $app.showsCursor)
+                Toggle("Highlight clicks", isOn: $app.showsClicks)
+                    .disabled(!app.showsCursor)
             }
             Section("Video") {
                 LabeledContent("Format", value: "MP4 (H.264)")
@@ -419,7 +459,6 @@ struct SettingsView: View {
 struct PreviewView: View {
     @ObservedObject var app: AppController
     @State private var hovering = false
-
     private var showsControls: Bool { hovering || app.alwaysShowPreviewControls }
 
     var body: some View {

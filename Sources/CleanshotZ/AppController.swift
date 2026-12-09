@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon
 import Quartz
 import SwiftUI
@@ -30,6 +31,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published private(set) var recordingPhase: Recording.Phase?
     @Published var systemAudio: Bool {
         didSet { defaults.set(systemAudio, forKey: "systemAudio") }
+    }
+    @Published var microphone: Bool {
+        didSet { defaults.set(microphone, forKey: "microphone") }
+    }
+    @Published var showsCursor: Bool {
+        didSet { defaults.set(showsCursor, forKey: "showsCursor") }
+    }
+    @Published var showsClicks: Bool {
+        didSet { defaults.set(showsClicks, forKey: "showsClicks") }
     }
 
     private let defaults = UserDefaults.standard
@@ -72,6 +82,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     override init() {
         outputFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
         systemAudio = UserDefaults.standard.bool(forKey: "systemAudio")
+        microphone = UserDefaults.standard.bool(forKey: "microphone")
+        showsCursor = UserDefaults.standard.object(forKey: "showsCursor") as? Bool ?? true
+        showsClicks = UserDefaults.standard.bool(forKey: "showsClicks")
         super.init()
         if let path = defaults.string(forKey: "outputFolder") {
             outputFolder = URL(fileURLWithPath: path, isDirectory: true)
@@ -105,8 +118,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case "picker", "picker-recording":
             pickerKind = demo == "picker" ? .screenshot : .recording
             systemAudio = demo == "picker-recording"
-            showStage(size: CGSize(width: 760, height: 220), backdrop: backdrop) {
-                PickerView(app: self).frame(width: 660, height: 120)
+            microphone = demo == "picker-recording"
+            showsClicks = false
+            showStage(size: CGSize(width: 860, height: 220), backdrop: backdrop) {
+                PickerView(app: self).frame(width: 780, height: 120)
             }
         case "recording":
             demoElapsed = "1:24"
@@ -499,7 +514,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             if quitAfterRecording { NSApp.reply(toApplicationShouldTerminate: true) }
         }
         recordingDidChange()
-        Task { await recording.start(source, systemAudio: systemAudio) }
+        let options = RecordingOptions(systemAudio: systemAudio, microphone: microphone,
+                                       showsCursor: showsCursor, showsClicks: showsClicks)
+        Task {
+            var options = options
+            if options.microphone, !(await microphoneAllowed()) { options.microphone = false }
+            await recording.start(source, options: options)
+        }
+    }
+
+    /// Asks for microphone access the first time. If access was denied earlier, offers System Settings
+    /// and records without the microphone.
+    private func microphoneAllowed() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default:
+            let alert = NSAlert()
+            alert.messageText = "Microphone access is off"
+            alert.informativeText = "This recording continues without the microphone. To record your voice, allow \(appName) under Privacy & Security → Microphone."
+            alert.addButton(withTitle: "Open System Settings")
+            alert.addButton(withTitle: "Continue")
+            NSApp.activate()
+            if alert.runModal() == .alertFirstButtonReturn,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+            return false
+        }
     }
 
     func stopRecording() {
@@ -514,7 +556,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard let screen = NSScreen.atPointer else { return }
         pickerKind = kind
         // Wide enough for the recording layout. Clicks on the transparent margin pass through.
-        let width: CGFloat = 660
+        let width: CGFloat = 780
         let height: CGFloat = 120
         let panel = makePanel(size: CGSize(width: width, height: height))
         panel.title = "Capture Picker"

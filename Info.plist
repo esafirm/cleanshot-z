@@ -26,6 +26,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Cleanshot Z records your microphone when you turn on Mic for a screen recording.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Cleanshot Z captures the screens and windows you choose for screenshots and recordings.</string>
 </dict>
