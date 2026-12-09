@@ -54,3 +54,34 @@ final class AnnotateTests: XCTestCase {
         XCTAssertEqual(pen.shape, .pen([CGPoint(x: 5, y: -5), CGPoint(x: 15, y: 5)]))
     }
 }
+
+@MainActor
+final class CropTests: XCTestCase {
+    func testCropExportsOnlyTheCroppedAreaAndCanBeUndone() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let document = AnnotationDocument(image: try XCTUnwrap(context.makeImage()))
+        document.tool = .crop
+        XCTAssertEqual(document.cropDraft, document.fullRect)
+        document.cropDraft = CGRect(x: 10.4, y: 20, width: 50, height: 30)
+        document.finishCrop()
+        XCTAssertEqual(document.tool, .arrow)
+        XCTAssertEqual(try CaptureResult(png: XCTUnwrap(document.render())).size, CGSize(width: 51, height: 30))
+        document.undo()
+        XCTAssertNil(document.crop)
+        XCTAssertEqual(try CaptureResult(png: XCTUnwrap(document.render())).size, CGSize(width: 200, height: 100))
+    }
+
+    func testCancelKeepsThePreviousCrop() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let document = AnnotationDocument(image: try XCTUnwrap(context.makeImage()))
+        document.tool = .crop
+        document.cropDraft = CGRect(x: 0, y: 0, width: 20, height: 20)
+        document.cancelCrop()
+        XCTAssertNil(document.crop)
+        XCTAssertNil(document.cropDraft)
+    }
+}

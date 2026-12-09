@@ -508,6 +508,7 @@ struct PreviewView: View {
                         cornerButton(app.bindings[.annotate].map { "Annotate (\($0.glyphs))" } ?? "Annotate",
                                      symbol: "pencil", action: { app.usePreview(.annotate) })
                     }
+                    cornerButton("Quick Look (Space)", symbol: "eye", action: app.quickLook)
                     infoBadge
                     Spacer()
                     if app.items.count > 1 { pager }
@@ -592,6 +593,7 @@ struct PreviewView: View {
         case nil:
             EmptyView()
         }
+        Button("Quick Look", action: app.quickLook)
         Divider()
         Button("Hide Quick Preview", action: app.hidePreview)
         Button("Remove from Quick Preview", action: app.removeCurrentPreview)

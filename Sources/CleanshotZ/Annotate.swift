@@ -8,12 +8,13 @@ import UniformTypeIdentifiers
 // MARK: - Model
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case arrow, rectangle, filledRectangle, ellipse, line, pen, highlighter, text, counter, pixelate
+    case crop, arrow, rectangle, filledRectangle, ellipse, line, pen, highlighter, text, counter, pixelate
 
     var id: Self { self }
 
     var title: String {
         switch self {
+        case .crop: "Crop"
         case .arrow: "Arrow"
         case .rectangle: "Rectangle"
         case .filledRectangle: "Filled Rectangle"
@@ -29,6 +30,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .crop: "crop"
         case .arrow: "arrow.up.right"
         case .rectangle: "rectangle"
         case .filledRectangle: "rectangle.fill"
@@ -45,6 +47,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     /// Single-key shortcut while the canvas has focus.
     var key: Character {
         switch self {
+        case .crop: "c"
         case .arrow: "a"
         case .rectangle: "r"
         case .filledRectangle: "f"
@@ -183,16 +186,61 @@ final class AnnotationDocument: ObservableObject {
     private(set) lazy var pixelated: CGImage? = Self.pixelate(image)
 
     @Published private(set) var annotations: [Annotation] = []
-    @Published var tool: AnnotationTool = .arrow
+    @Published var tool: AnnotationTool = .arrow {
+        didSet {
+            guard tool != oldValue else { return }
+            if tool == .crop {
+                selection = nil
+                cropDraft = outputRect
+            } else if oldValue == .crop {
+                applyCrop()
+            }
+        }
+    }
     @Published private(set) var color = palette[0]
     @Published private(set) var widthIndex = 1
     @Published var selection: UUID?
+    /// Applied crop in image pixels. Marks keep full-image coordinates, so a crop can be undone or widened.
+    @Published private(set) var crop: CGRect?
+    /// The crop being edited while the Crop tool is active.
+    @Published var cropDraft: CGRect?
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
-    private var undoStack: [[Annotation]] = [] { didSet { canUndo = !undoStack.isEmpty } }
-    private var redoStack: [[Annotation]] = [] { didSet { canRedo = !redoStack.isEmpty } }
+
+    private struct Snapshot {
+        var annotations: [Annotation]
+        var crop: CGRect?
+    }
+
+    private var undoStack: [Snapshot] = [] { didSet { canUndo = !undoStack.isEmpty } }
+    private var redoStack: [Snapshot] = [] { didSet { canRedo = !redoStack.isEmpty } }
+    private var snapshot: Snapshot { Snapshot(annotations: annotations, crop: crop) }
 
     init(image: CGImage) { self.image = image }
+
+    var fullRect: CGRect { CGRect(origin: .zero, size: size) }
+    /// The part of the image that gets exported.
+    var outputRect: CGRect { crop ?? fullRect }
+
+    /// Commits the crop draft. Switching away from the Crop tool does this too.
+    func applyCrop() {
+        guard let draft = cropDraft else { return }
+        cropDraft = nil
+        let rect = draft.integral.intersection(fullRect)
+        let applied: CGRect? = rect.width < 2 || rect.height < 2 || rect == fullRect ? nil : rect
+        guard applied != crop else { return }
+        checkpoint()
+        crop = applied
+    }
+
+    func finishCrop() {
+        if tool == .crop { tool = .arrow } else { applyCrop() }
+    }
+
+    func cancelCrop() {
+        cropDraft = nil
+        if tool == .crop { tool = .arrow }
+    }
 
     /// Large captures get proportionally thicker strokes, so marks read the same at any size.
     var width: CGFloat {
@@ -206,22 +254,27 @@ final class AnnotationDocument: ObservableObject {
     var selected: Annotation? { annotations.first { $0.id == selection } }
 
     func checkpoint() {
-        undoStack.append(annotations)
+        undoStack.append(snapshot)
         redoStack.removeAll()
     }
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
-        redoStack.append(annotations)
-        annotations = previous
-        selection = nil
+        redoStack.append(snapshot)
+        restore(previous)
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(annotations)
-        annotations = next
+        undoStack.append(snapshot)
+        restore(next)
+    }
+
+    private func restore(_ state: Snapshot) {
+        annotations = state.annotations
+        crop = state.crop
         selection = nil
+        if cropDraft != nil { cropDraft = outputRect }
     }
 
     func add(_ annotation: Annotation) {
@@ -279,11 +332,13 @@ final class AnnotationDocument: ObservableObject {
 
     func render() -> Data? {
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+        let area = outputRect
+        guard let context = CGContext(data: nil, width: Int(area.width), height: Int(area.height), bitsPerComponent: 8,
                                       bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.translateBy(x: 0, y: size.height)
+        context.translateBy(x: 0, y: area.height)
         context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: -area.minX, y: -area.minY)
         draw(in: context)
         guard let output = context.makeImage() else { return nil }
         let data = NSMutableData()
@@ -432,29 +487,137 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Fits the capture inside the canvas, never larger than its native Retina size.
+    /// Which crop edges a drag changes. All four means the whole crop moves.
+    private struct CropEdges: OptionSet {
+        let rawValue: Int
+        static let left = Self(rawValue: 1), right = Self(rawValue: 2), top = Self(rawValue: 4), bottom = Self(rawValue: 8)
+        static let all: Self = [.left, .right, .top, .bottom]
+    }
+
+    private var cropDrag: (edges: CropEdges, start: CGPoint, rect: CGRect)?
+    private var isCropping: Bool { document.cropDraft != nil }
+
+    /// The part of the image on screen: everything while cropping, otherwise just the cropped area.
+    private var visible: CGRect { isCropping ? document.fullRect : document.outputRect }
+
+    /// Fits the visible image inside the canvas, never larger than its native Retina size.
     private var scale: CGFloat {
         let available = bounds.insetBy(dx: 28, dy: 28).size
         let native = 1 / (window?.backingScaleFactor ?? 2)
-        return max(0.01, min(available.width / document.size.width, available.height / document.size.height, native))
+        return max(0.01, min(available.width / visible.width, available.height / visible.height, native))
     }
 
     private var imageRect: CGRect {
-        let size = CGSize(width: document.size.width * scale, height: document.size.height * scale)
+        let size = CGSize(width: visible.width * scale, height: visible.height * scale)
         return CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
                       width: size.width, height: size.height)
     }
 
     private func toImage(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: (point.x - imageRect.minX) / scale, y: (point.y - imageRect.minY) / scale)
+        CGPoint(x: visible.minX + (point.x - imageRect.minX) / scale, y: visible.minY + (point.y - imageRect.minY) / scale)
     }
 
     private func toView(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: imageRect.minX + point.x * scale, y: imageRect.minY + point.y * scale)
+        CGPoint(x: imageRect.minX + (point.x - visible.minX) * scale, y: imageRect.minY + (point.y - visible.minY) * scale)
+    }
+
+    private func toView(_ rect: CGRect) -> CGRect {
+        CGRect(origin: toView(rect.origin), size: CGSize(width: rect.width * scale, height: rect.height * scale))
     }
 
     override func resetCursorRects() {
         addCursorRect(imageRect, cursor: document.tool == .text ? .iBeam : .crosshair)
+    }
+
+    private func drawCropOverlay(_ crop: CGRect) {
+        let frame = toView(crop)
+        let shade = NSBezierPath(rect: imageRect)
+        shade.appendRect(frame)
+        shade.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.55).setFill()
+        shade.fill()
+
+        NSColor.white.withAlphaComponent(0.3).setStroke()
+        let thirds = NSBezierPath()
+        for i in 1...2 {
+            let x = frame.minX + frame.width * CGFloat(i) / 3, y = frame.minY + frame.height * CGFloat(i) / 3
+            thirds.move(to: CGPoint(x: x, y: frame.minY))
+            thirds.line(to: CGPoint(x: x, y: frame.maxY))
+            thirds.move(to: CGPoint(x: frame.minX, y: y))
+            thirds.line(to: CGPoint(x: frame.maxX, y: y))
+        }
+        thirds.lineWidth = 1
+        thirds.stroke()
+
+        NSColor.white.setStroke()
+        let border = NSBezierPath(rect: frame)
+        border.lineWidth = 1
+        border.stroke()
+
+        // Corner brackets and edge bars mark where to grab.
+        let handles = NSBezierPath()
+        let arm = min(18, frame.width / 2, frame.height / 2)
+        for (x, y, dx, dy) in [(frame.minX, frame.minY, 1.0, 1.0), (frame.maxX, frame.minY, -1.0, 1.0),
+                               (frame.minX, frame.maxY, 1.0, -1.0), (frame.maxX, frame.maxY, -1.0, -1.0)] {
+            handles.move(to: CGPoint(x: x + dx * arm, y: y))
+            handles.line(to: CGPoint(x: x, y: y))
+            handles.line(to: CGPoint(x: x, y: y + dy * arm))
+        }
+        let bar = min(10, frame.width / 4, frame.height / 4)
+        for (a, b) in [(CGPoint(x: frame.midX - bar, y: frame.minY), CGPoint(x: frame.midX + bar, y: frame.minY)),
+                       (CGPoint(x: frame.midX - bar, y: frame.maxY), CGPoint(x: frame.midX + bar, y: frame.maxY)),
+                       (CGPoint(x: frame.minX, y: frame.midY - bar), CGPoint(x: frame.minX, y: frame.midY + bar)),
+                       (CGPoint(x: frame.maxX, y: frame.midY - bar), CGPoint(x: frame.maxX, y: frame.midY + bar))] {
+            handles.move(to: a)
+            handles.line(to: b)
+        }
+        handles.lineWidth = 4
+        handles.lineCapStyle = .round
+        handles.lineJoinStyle = .round
+        handles.stroke()
+
+        let label = NSAttributedString(string: "\(Int(crop.width.rounded())) × \(Int(crop.height.rounded()))", attributes: [
+            .foregroundColor: NSColor.white,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+        ])
+        let size = label.size()
+        var plate = CGRect(x: frame.minX, y: frame.minY - size.height - 14, width: size.width + 14, height: size.height + 6)
+        if plate.minY < imageRect.minY { plate.origin.y = frame.minY + 8; plate.origin.x += 8 }
+        NSColor.black.withAlphaComponent(0.72).setFill()
+        NSBezierPath(roundedRect: plate, xRadius: 5, yRadius: 5).fill()
+        label.draw(at: CGPoint(x: plate.minX + 7, y: plate.minY + 3))
+    }
+
+    private func cropEdges(at viewPoint: CGPoint, in crop: CGRect) -> CropEdges? {
+        let frame = toView(crop), grab: CGFloat = 10
+        guard frame.insetBy(dx: -grab, dy: -grab).contains(viewPoint) else { return nil }
+        var edges: CropEdges = []
+        if abs(viewPoint.x - frame.minX) <= grab { edges.insert(.left) }
+        if abs(viewPoint.x - frame.maxX) <= grab { edges.insert(.right) }
+        if abs(viewPoint.y - frame.minY) <= grab { edges.insert(.top) }
+        if abs(viewPoint.y - frame.maxY) <= grab { edges.insert(.bottom) }
+        return edges.isEmpty ? .all : edges
+    }
+
+    private func dragCrop(to point: CGPoint) {
+        guard let drag = cropDrag else { return }
+        let full = document.fullRect
+        let dx = point.x - drag.start.x, dy = point.y - drag.start.y
+        var rect = drag.rect
+        if drag.edges == .all {
+            rect.origin.x = min(max(rect.minX + dx, 0), full.width - rect.width)
+            rect.origin.y = min(max(rect.minY + dy, 0), full.height - rect.height)
+        } else if drag.edges.isEmpty {
+            rect = CGRect(from: drag.start, to: point)
+        } else {
+            var minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
+            if drag.edges.contains(.left) { minX += dx }
+            if drag.edges.contains(.right) { maxX += dx }
+            if drag.edges.contains(.top) { minY += dy }
+            if drag.edges.contains(.bottom) { maxY += dy }
+            rect = CGRect(from: CGPoint(x: minX, y: minY), to: CGPoint(x: maxX, y: maxY))
+        }
+        document.cropDraft = rect.intersection(full)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -470,12 +633,14 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         context.clip(to: rect)
         context.translateBy(x: rect.minX, y: rect.minY)
         context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -visible.minX, y: -visible.minY)
         document.draw(in: context, including: draft, excluding: editingText?.id)
         context.restoreGState()
 
-        if let selected = document.selected {
-            let frame = CGRect(origin: toView(selected.bounds.origin),
-                               size: CGSize(width: selected.bounds.width * scale, height: selected.bounds.height * scale))
+        if let crop = document.cropDraft {
+            drawCropOverlay(crop)
+        } else if let selected = document.selected {
+            let frame = toView(selected.bounds)
                 .insetBy(dx: -6 - selected.width * scale / 2, dy: -6 - selected.width * scale / 2)
             let outline = NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4)
             outline.lineWidth = 1.5
@@ -490,8 +655,20 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         commitText()
         window?.makeFirstResponder(self)
-        let point = toImage(convert(event.locationInWindow, from: nil))
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        let point = toImage(viewPoint)
         let tolerance = 6 / scale
+
+        if let crop = document.cropDraft {
+            if event.clickCount == 2, crop.contains(point) {
+                document.finishCrop()
+                return
+            }
+            // Outside the current crop, a drag draws a new one.
+            let clamped = CGPoint(x: min(max(point.x, 0), document.size.width), y: min(max(point.y, 0), document.size.height))
+            cropDrag = cropEdges(at: viewPoint, in: crop).map { ($0, point, crop) } ?? ([], clamped, crop)
+            return
+        }
 
         if let hit = document.topAnnotation(at: point, tolerance: tolerance) {
             if event.clickCount == 2, case let .text(string, origin) = hit.shape {
@@ -519,6 +696,10 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
 
     override func mouseDragged(with event: NSEvent) {
         let point = toImage(convert(event.locationInWindow, from: nil))
+        if cropDrag != nil {
+            dragCrop(to: point)
+            return
+        }
         if var state = moving {
             if !state.checkpointed {
                 document.checkpoint()
@@ -546,6 +727,14 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let drag = cropDrag {
+            cropDrag = nil
+            // A click without a drag outside the crop keeps the old one.
+            if let crop = document.cropDraft, toView(crop).width < 4 || toView(crop).height < 4 {
+                document.cropDraft = drag.rect
+            }
+            return
+        }
         moving = nil
         defer {
             draft = nil
@@ -583,7 +772,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
             }
         case .pen: return .pen([start, end])
         case .highlighter: return .highlighter([start, end])
-        case .text, .counter: return nil
+        case .text, .counter, .crop: return nil
         }
     }
 
@@ -656,6 +845,14 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+        if isCropping, event.keyCode == 36 || event.keyCode == 76 {
+            document.finishCrop()
+            return
+        }
+        if isCropping, event.keyCode == 53 {
+            document.cancelCrop()
+            return
+        }
         switch event.keyCode {
         case 51, 117: document.deleteSelection()
         case 53: document.selection = nil
@@ -728,6 +925,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
     }
 
     private func finish(_ outcome: Outcome) {
+        document.applyCrop()
         guard let png = document.render() else {
             fail("The image could not be encoded as PNG.")
             return
@@ -761,7 +959,8 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        let outcome = outcome ?? .closed(document.annotations.isEmpty ? nil : document.render())
+        document.applyCrop()
+        let outcome = outcome ?? .closed(document.annotations.isEmpty && document.crop == nil ? nil : document.render())
         onFinish?(outcome)
         onFinish = nil
     }
@@ -822,8 +1021,43 @@ private struct AnnotateView: View {
     }
 
     private var bottomBar: some View {
+        Group {
+            if let crop = document.cropDraft {
+                cropBar(crop)
+            } else {
+                exportBar
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 56)
+    }
+
+    private func cropBar(_ crop: CGRect) -> some View {
         HStack(spacing: 10) {
-            Text(verbatim: "\(Int(document.size.width)) × \(Int(document.size.height))")
+            Text(verbatim: "Crop  \(Int(crop.width.rounded())) × \(Int(crop.height.rounded()))")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Reset") { document.cropDraft = document.fullRect }
+                .disabled(crop == document.fullRect)
+                .help("Use the whole image")
+            HStack(spacing: 8) {
+                Button("Cancel", action: document.cancelCrop)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Keep the previous crop (Esc)")
+                Button("Apply", action: document.finishCrop)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .help("Apply the crop (Return)")
+            }
+            .controlSize(.large)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private var exportBar: some View {
+        HStack(spacing: 10) {
+            Text(verbatim: "\(Int(document.outputRect.width)) × \(Int(document.outputRect.height))")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -842,8 +1076,6 @@ private struct AnnotateView: View {
             .controlSize(.large)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 56)
     }
 }
 

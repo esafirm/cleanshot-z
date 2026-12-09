@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Quartz
 import SwiftUI
 
 enum PreviewItem {
@@ -43,6 +44,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var recordingControls: CapturePanel?
     private var recordingScreen: NSScreen?
     private var annotators: [AnnotateWindow] = []
+    private var quickLookURL: URL?
     private var selection: Selection?
     private var screenshotSelection: Task<Void, Never>?
     private var recording: Recording?
@@ -124,7 +126,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showStage(size: CGSize(width: 640, height: 400), backdrop: backdrop, alignment: .bottomLeading) {
                 PreviewView(app: self).frame(width: size.width, height: size.height).padding(10)
             }
-        case "annotate":
+        case "annotate", "annotate-crop":
             guard let path = env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":").last,
                   let data = FileManager.default.contents(atPath: String(path)),
                   let result = try? CaptureResult(png: data) else { break }
@@ -147,6 +149,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             document.add(Annotation(shape: .ellipse(CGRect(x: 1220, y: 80, width: 260, height: 160)),
                                     color: AnnotationDocument.palette[5], width: width))
             document.tool = .arrow
+            if demo == "annotate-crop" {
+                document.tool = .crop
+                document.cropDraft = CGRect(x: 80, y: 60, width: 1000, height: 640)
+            }
         default:
             if demo.hasPrefix("settings") {
                 initialSettingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init) ?? "General"
@@ -648,6 +654,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard pressed.modifiers == 0 else { return false }
         switch event.keyCode {
         case UInt16(kVK_Escape): hidePreview()
+        case UInt16(kVK_Space): quickLook()
         case UInt16(kVK_LeftArrow): movePreview(by: -1)
         case UInt16(kVK_RightArrow): movePreview(by: 1)
         default: return false
@@ -713,6 +720,42 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         annotator.show()
     }
+
+    /// Shows the current capture full size in Quick Look, or hides Quick Look if it's open.
+    /// Screenshots aren't on disk until saved, so they're written to a temporary file first.
+    func quickLook() {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if panel.isVisible {
+            panel.orderOut(nil)
+            return
+        }
+        let url: URL
+        switch currentItem {
+        case let .screenshot(result):
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Quick Look", isDirectory: true)
+            url = folder.appendingPathComponent(result.filename)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                if !FileManager.default.fileExists(atPath: url.path) { try result.png.write(to: url) }
+            } catch {
+                showError("Couldn’t preview the screenshot", error.localizedDescription)
+                return
+            }
+        case let .recording(video):
+            url = video.url
+        case nil:
+            return
+        }
+        quickLookURL = url
+        NSApp.activate()
+        panel.dataSource = self
+        panel.reloadData()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
 
     func hidePreview() {
         preview?.orderOut(nil)
@@ -869,5 +912,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         alert.informativeText = message
         NSApp.activate()
         alert.runModal()
+    }
+}
+
+extension AppController: @preconcurrency QLPreviewPanelDataSource {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { quickLookURL == nil ? 0 : 1 }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        quickLookURL as NSURL?
     }
 }
