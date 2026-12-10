@@ -16,6 +16,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published private(set) var shortcutMessage = ""
     @Published private(set) var items: [PreviewItem] = []
     @Published private(set) var itemIndex = 0
+    /// How many Quick Preview cards fit on the screen, newest first. Older ones wait out of sight.
+    @Published private(set) var previewCapacity = 4
+    /// Quick Preview folded into a tab at the screen edge.
+    @Published private(set) var previewCollapsed = false
+    /// How far a scroll has pulled the stack down, in points. Past `PreviewLayout.collapseDistance` it folds away.
+    @Published private(set) var previewPull: CGFloat = 0
+    /// How far a sideways scroll has moved the current card, in points. Toward the screen edge past
+    /// `PreviewLayout.dismissDistance` it closes.
+    @Published private(set) var previewSwipe: CGFloat = 0
     @Published private(set) var outputFolder: URL
     @Published private(set) var recordingPhase: Recording.Phase?
     @Published var systemAudio: Bool {
@@ -64,6 +73,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
     private var autoCloseTimer: Timer?
+    /// Ends a mouse-wheel pull, which has no gesture phases to say when it stops.
+    private var wheelPullEnd: Timer?
+    private enum PullAxis { case vertical, horizontal }
+    private var pullAxis: PullAxis?
     let history = CaptureHistory()
     private var historyOverlay: HistoryOverlay?
     /// Area shape from the picker's aspect menu: "free", "fixed", or a ratio such as "16:9".
@@ -194,7 +207,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     /// HUD states render in a normal window over a backdrop, since floating panels aren't drawn
     /// while macOS shows Mission Control or another Space.
     /// CLEANSHOTZ_DEMO: picker, selection, recording-options, scrolling-options, countdown, toast, recording,
-    /// preview, preview-hover, annotate, annotate-crop, annotate-background, history, pin, color-picker,
+    /// preview, preview-hover, preview-collapsed, preview-pull, preview-swipe, annotate, annotate-crop, annotate-background, history, pin, color-picker,
     /// video-editor or settings[-<page>].
     /// CLEANSHOTZ_DEMO_IMAGES: colon-separated PNG paths for the preview, annotate, history and pin states.
     /// CLEANSHOTZ_DEMO_VIDEO: video path for the video-editor state.
@@ -251,16 +264,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             showStage(size: CGSize(width: 480, height: 180), backdrop: backdrop) {
                 RecordingControlsView(app: self).frame(width: 300, height: 84)
             }
-        case "preview", "preview-hover":
+        case "preview", "preview-hover", "preview-collapsed", "preview-pull", "preview-swipe":
             alwaysShowPreviewControls = demo == "preview-hover"
+            previewCollapsed = demo == "preview-collapsed"
+            if demo == "preview-pull" { previewPull = 70 }
+            if demo == "preview-swipe" { previewSwipe = -60 }
             for path in env["CLEANSHOTZ_DEMO_IMAGES"]?.split(separator: ":") ?? [] {
                 if let data = FileManager.default.contents(atPath: String(path)), let result = try? CaptureResult(png: data) {
                     items.append(.screenshot(result))
                 }
             }
             itemIndex = max(0, items.count - 1)
+            previewCapacity = 3
             let size = previewSize
-            showStage(size: CGSize(width: 640, height: 400), backdrop: backdrop, alignment: .bottomLeading) {
+            showStage(size: CGSize(width: 640, height: 560), backdrop: backdrop, alignment: .bottomLeading) {
                 PreviewView(app: self).frame(width: size.width, height: size.height).padding(10)
             }
         case "annotate", "annotate-crop", "annotate-background":
@@ -599,7 +616,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             self.selection = nil
             self.hideConfirmPanel()
             // Placed again from scratch, since a slide-out may have been cut off halfway. Skipped once the last card is gone.
-            if restorePreview, self.currentItem != nil { self.showPreview(on: previewScreen) }
+            if restorePreview, self.currentItem != nil { self.showPreview(on: previewScreen, expand: false) }
             if let result { self.finishSelection(result, purpose: purpose) } else { self.releaseDesktopCover() }
         }
         if purpose == .recording || purpose == .scrolling {
@@ -1117,6 +1134,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             refreshMenu()
             return
         }
+        // Restoring a capture that is already here moves it to the bottom of the stack.
+        items.removeAll { $0.id == item.id }
         items.append(item)
         itemIndex = items.count - 1
         if actions.contains(.overlay) { showPreview(on: screen) }
@@ -1153,33 +1172,48 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         preview?.makeKey()
     }
 
-    /// The card follows the capture's aspect ratio within limits. 10pt of margin holds the shadow.
+    /// Captures shown as cards, oldest at the top. Older ones past what fits on screen wait out of sight.
+    var shownPreviews: Range<Int> { max(0, items.count - previewCapacity)..<items.count }
+
+    /// Cards have a fixed size, so the panel only grows with the number of captures.
     private var previewSize: CGSize {
-        let pixels: CGSize? = switch currentItem {
-        case let .screenshot(result): result.size
-        case let .recording(video): video.thumbnail?.size
-        case nil: nil
-        }
-        let width: CGFloat = 260
-        let aspect = pixels.map { $0.width > 0 ? $0.height / $0.width : 0.62 } ?? 0.62
-        return CGSize(width: width + 20, height: min(max(width * aspect, 130), 300) + 20)
+        PreviewLayout.size(cards: shownPreviews.count, hidden: items.count > previewCapacity, collapsed: previewCollapsed)
     }
 
-    private func showPreview(on screen: NSScreen?) {
+    /// The panel's frame in the bottom corner of `screen`.
+    private func previewFrame(on screen: NSScreen?) -> CGRect? {
+        guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return nil }
         let size = previewSize
-        let panel = preview ?? CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Quick Preview")
+        let x = previewOnRight ? visible.maxX - 10 - size.width : visible.minX + 10
+        return CGRect(origin: CGPoint(x: x, y: visible.minY + 10), size: size)
+    }
+
+    /// Shows the stack, unfolded unless `expand` is false.
+    private func showPreview(on screen: NSScreen?, expand: Bool = true) {
+        let panel = preview ?? CapturePanel.overlay(CGRect(origin: .zero, size: previewSize), title: "Quick Preview")
         if preview == nil {
             let content = FirstMouseHostingView(rootView: PreviewView(app: self))
             // An image's intrinsic size can resize the panel past the screen edge.
             content.sizingOptions = []
             panel.contentView = content
             panel.onKey = { [weak self] in self?.previewKey($0) ?? false }
+            panel.onScroll = { [weak self] in self?.previewScroll($0) ?? false }
             preview = panel
         }
-        guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
-        let x = previewOnRight ? visible.maxX - 10 - size.width : visible.minX + 10
-        let target = CGRect(origin: CGPoint(x: x, y: visible.minY + 10), size: size)
+        guard let screen = screen ?? NSScreen.main else { return }
+        previewCapacity = PreviewLayout.capacity(height: screen.visibleFrame.height - 20)
+        if !shownPreviews.contains(itemIndex) { itemIndex = max(0, items.count - 1) }
+        previewPull = 0
+        previewSwipe = 0
         scheduleAutoClose()
+        if panel.isVisible, panel.screen == screen {
+            panel.cancelFade()
+            if expand, previewCollapsed { withAnimation(Motion.snap) { previewCollapsed = false } }
+            fitPreview()
+            return
+        }
+        if expand { previewCollapsed = false }
+        guard let target = previewFrame(on: screen) else { return }
         if panel.isVisible {
             panel.cancelFade()
             panel.animateFrame(to: target)
@@ -1203,11 +1237,87 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    private func resizePreview() {
-        guard let preview, preview.isVisible else { return }
-        var frame = preview.frame
-        frame.size = previewSize
-        preview.animateFrame(to: frame)
+    /// Fits the panel to the cards. The content sits in the bottom corner, so the panel grows at once
+    /// and the cards animate into the new room. It shrinks once they have animated out.
+    private func fitPreview() {
+        guard let preview, preview.isVisible, let target = previewFrame(on: preview.screen) else { return }
+        if target.width > preview.frame.width || target.height > preview.frame.height {
+            let grown = CGSize(width: max(target.width, preview.frame.width), height: max(target.height, preview.frame.height))
+            let x = previewOnRight ? target.maxX - grown.width : target.minX
+            preview.setFrame(CGRect(origin: CGPoint(x: x, y: target.minY), size: grown), display: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.slide) { [weak self] in
+            guard let self, let preview = self.preview, preview.isVisible,
+                  let target = self.previewFrame(on: preview.screen) else { return }
+            preview.setFrame(target, display: true)
+        }
+    }
+
+    /// Sliding the stack down folds it into a tab at the screen edge. Sliding up on the tab brings it back.
+    /// Swiping a card toward the screen edge closes it. The cards follow a trackpad and act on release,
+    /// once past `PreviewLayout.collapseDistance` or `PreviewLayout.dismissDistance`.
+    private func previewScroll(_ event: NSEvent) -> Bool {
+        // Momentum after the fingers lift would pull again or reopen the tab.
+        if event.momentumPhase != [] { return true }
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+        let dx = event.scrollingDeltaX * scale, dy = event.scrollingDeltaY * scale
+        if previewCollapsed {
+            if dy < -1 { expandPreview() }
+            return true
+        }
+        // One gesture moves along one axis, chosen by its first movement.
+        if pullAxis == nil, dx != 0 || dy != 0 { pullAxis = abs(dx) > abs(dy) ? .horizontal : .vertical }
+        switch pullAxis {
+        case .vertical: previewPull = max(0, previewPull + dy)
+        case .horizontal: previewSwipe += dx
+        case nil: break
+        }
+        if event.phase == .ended || event.phase == .cancelled {
+            endPull()
+        } else if event.phase == [] {
+            // A mouse wheel has no phases, so the pull ends once the wheel rests.
+            wheelPullEnd?.invalidate()
+            wheelPullEnd = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.endPull() }
+            }
+        }
+        return true
+    }
+
+    private func endPull() {
+        wheelPullEnd?.invalidate()
+        wheelPullEnd = nil
+        pullAxis = nil
+        let towardEdge = previewSwipe * (previewOnRight ? 1 : -1)
+        if previewPull >= PreviewLayout.collapseDistance {
+            collapsePreview()
+        } else if towardEdge >= PreviewLayout.dismissDistance {
+            // The card leaves from where the fingers let go, on toward the edge.
+            removeCurrentPreview()
+            previewSwipe = 0
+        } else if previewPull > 0 || previewSwipe != 0 {
+            withAnimation(Motion.snap) {
+                previewPull = 0
+                previewSwipe = 0
+            }
+        }
+    }
+
+    /// Folds the stack into a tab that shows how many captures wait in it.
+    func collapsePreview() {
+        guard preview?.isVisible == true, !previewCollapsed else { return }
+        withAnimation(Motion.snap) {
+            previewCollapsed = true
+            previewPull = 0
+        }
+        fitPreview()
+    }
+
+    func expandPreview() {
+        guard previewCollapsed else { return }
+        withAnimation(Motion.snap) { previewCollapsed = false }
+        fitPreview()
+        scheduleAutoClose()
     }
 
     private func previewKey(_ event: NSEvent) -> Bool {
@@ -1227,8 +1337,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         switch Int(event.keyCode) {
         case kVK_Escape: hidePreview()
         case kVK_Space: quickLook()
-        case kVK_LeftArrow: movePreview(by: -1)
-        case kVK_RightArrow: movePreview(by: 1)
+        case kVK_UpArrow, kVK_LeftArrow: if previewCollapsed { expandPreview() } else { movePreview(by: -1) }
+        case kVK_DownArrow, kVK_RightArrow: movePreview(by: 1)
         default: return false
         }
         return true
@@ -1400,7 +1510,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard case let .screenshot(result) = currentItem, result.type != .gif else { return }
         do {
             items[itemIndex] = .screenshot(try result.rotatedLeft())
-            resizePreview()
         } catch {
             showError("Couldn’t rotate the screenshot", error.localizedDescription)
         }
@@ -1532,7 +1641,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private func replace(url: URL, with item: () -> PreviewItem) {
         guard let index = items.firstIndex(where: { $0.id == url.path }) else { return }
         items[index] = item()
-        resizePreview()
     }
 
     /// The preview frame pushed past its screen edge, where it slides in from and out to.
@@ -1542,6 +1650,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func hidePreview() {
         autoCloseTimer?.invalidate()
+        previewPull = 0
+        previewSwipe = 0
         guard let preview, preview.isVisible else { return }
         preview.fadeOut(to: offscreen(preview.frame))
     }
@@ -1550,15 +1660,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard currentItem != nil else { return }
         items.remove(at: itemIndex)
         itemIndex = max(0, min(itemIndex, items.count - 1))
-        if items.isEmpty { hidePreview() } else { resizePreview() }
+        if items.isEmpty { hidePreview() } else { fitPreview() }
         refreshMenu()
     }
 
     func movePreview(by step: Int) {
         let next = itemIndex + step
-        guard items.indices.contains(next) else { return }
+        guard shownPreviews.contains(next) else { return }
         itemIndex = next
-        resizePreview()
+    }
+
+    /// Makes the card under the pointer the one that shortcuts, buttons and the menu act on.
+    func selectPreview(_ index: Int) {
+        guard shownPreviews.contains(index) else { return }
+        itemIndex = index
     }
 
     func showSettings(page: SettingsPage) {

@@ -7,7 +7,7 @@ enum PreviewItem {
     case screenshot(CaptureResult)
     case recording(VideoPreview)
 
-    /// Stable identity, used to cross-fade between captures.
+    /// Stable identity of a card in the Quick Preview stack.
     var id: String {
         switch self {
         case let .screenshot(result): result.id.uuidString

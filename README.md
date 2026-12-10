@@ -45,7 +45,7 @@ Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Qui
 
 ## Quick Preview, Annotate and history
 
-- New captures appear in the Quick Access overlay. Hover for Copy and Save, pin (top left), close (top right), annotate (bottom left) and Quick Look (bottom right). Right-click for Pin to the Screen, Rotate Left, Show in Finder, Open With and Open in Mail. Drag a capture into another app to share it.
+- New captures appear in the Quick Access overlay. Captures stack in the corner as same-size cards, newest at the bottom, and ↑ ↓ move between them. Slide the stack down with two fingers or the scroll wheel to fold it into a tab at the screen edge, and click the tab or slide up on it to bring the stack back. Swipe a card toward the screen edge to close it. Hover a card for Copy and Save, pin (top left), close (top right), annotate (bottom left) and Quick Look (bottom right). Right-click for Pin to the Screen, Rotate Left, Show in Finder, Open With and Open in Mail. Drag a capture into another app to share it.
 - **Settings → General → After Capture** chooses what happens after each screenshot or recording: show the overlay, copy, save, annotate, pin or open the video editor. **Settings → Quick Access** sets the overlay's side and an auto-close delay.
 - Pinned screenshots float above other windows. Drag to move, scroll to zoom, double-click to annotate and right-click for opacity.
 - Annotate has arrows, shapes, lines, a pen, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. The video editor trims recordings, exports MP4 or GIF and compresses them.

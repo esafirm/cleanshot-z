@@ -35,7 +35,14 @@ struct SelectionResult {
 
 final class CapturePanel: NSPanel {
     var onKey: ((NSEvent) -> Bool)?
+    /// Sees scroll events before the content does. Returning true swallows the event.
+    var onScroll: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, onScroll?(event) == true { return }
+        super.sendEvent(event)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if onKey?(event) == true { return true }
