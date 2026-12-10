@@ -116,6 +116,8 @@ final class Recording {
     private let source: CaptureSource
     private let options: RecordingOptions
     private let folder: URL
+    /// Where footage goes when it can't be saved to `url`.
+    private let recoveryFolder: URL
     private var segments: [URL] = []
     private var current: RecordingSegment?
     private var pendingStop: Task<Void, Never>?
@@ -127,11 +129,13 @@ final class Recording {
     private(set) var hasRecorded = false
     private(set) var phase: Phase = .starting
     var onChange: (() -> Void)?
-    /// Delivers the saved file, a failure, or nil when the recording was deleted.
+    /// Delivers the saved file, a failure, or nil when the recording was deleted. A failure is a
+    /// `RecordingSaveError` when footage was kept in the recovery folder.
     var onFinish: ((Result<URL, Error>?) -> Void)?
 
-    init(url: URL, source: CaptureSource, options: RecordingOptions) {
+    init(url: URL, source: CaptureSource, options: RecordingOptions, recoveryFolder: URL = RecordingRecovery.defaultFolder) {
         self.url = url
+        self.recoveryFolder = recoveryFolder
         self.source = source
         self.options = options
         folder = FileManager.default.temporaryDirectory
@@ -327,9 +331,74 @@ final class Recording {
         finished = true
         current = nil
         segmentStart = nil
-        try? FileManager.default.removeItem(at: folder)
         let finish = onFinish
         onFinish = nil
-        finish?(result)
+        guard case let .failure(error) = result, !segments.isEmpty else {
+            try? FileManager.default.removeItem(at: folder)
+            finish?(result)
+            return
+        }
+        // The temporary folder holds the only copy of what was recorded, so it is moved somewhere lasting
+        // before the folder goes, for example when the drive the recording was saving to was unplugged.
+        let parts = segments, folder = folder, recoveryFolder = recoveryFolder
+        let name = url.deletingPathExtension().lastPathComponent
+        Task {
+            await pendingStop?.value
+            let kept = await RecordingRecovery.keep(parts, named: name, in: recoveryFolder)
+            try? FileManager.default.removeItem(at: folder)
+            finish?(.failure(kept.map { RecordingSaveError(underlying: error, recovered: $0) } ?? error))
+        }
+    }
+}
+
+/// A recording that couldn't be saved where it belonged. Its footage was moved to `recovered` instead.
+struct RecordingSaveError: LocalizedError {
+    let underlying: Error
+    /// The kept video, or a folder of its parts when they couldn't be joined.
+    let recovered: URL
+
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
+/// Keeps footage that would otherwise be lost when saving a recording or its GIF fails.
+enum RecordingRecovery {
+    nonisolated static var defaultFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Cleanshot Z", isDirectory: true)
+            .appendingPathComponent("Recovered Recordings", isDirectory: true)
+    }
+
+    /// Joins `parts` into one video named `name` inside `folder`. If they can't be joined, the parts are
+    /// moved into a subfolder as they are. Returns what was kept, or nil when there was no footage.
+    static func keep(_ parts: [URL], named name: String, in folder: URL = defaultFolder) async -> URL? {
+        let files = FileManager.default
+        let parts = parts.filter { ((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0 }
+        guard !parts.isEmpty, (try? files.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            return nil
+        }
+        if let video = try? await Recording.join(parts, into: available(name, extension: "mp4", in: folder)) {
+            return video
+        }
+        let subfolder = available(name, extension: "", in: folder)
+        guard (try? files.createDirectory(at: subfolder, withIntermediateDirectories: true)) != nil else { return nil }
+        var kept = false
+        for (index, part) in parts.enumerated() {
+            let target = subfolder.appendingPathComponent("Part \(index + 1).\(part.pathExtension)")
+            if (try? files.moveItem(at: part, to: target)) != nil { kept = true }
+        }
+        return kept ? subfolder : nil
+    }
+
+    /// `name` in `folder`, numbered when that name is taken.
+    private static func available(_ name: String, extension ext: String, in folder: URL) -> URL {
+        func url(_ base: String) -> URL {
+            folder.appendingPathComponent(ext.isEmpty ? base : "\(base).\(ext)", isDirectory: ext.isEmpty)
+        }
+        var candidate = url(name), number = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = url("\(name) \(number)")
+            number += 1
+        }
+        return candidate
     }
 }

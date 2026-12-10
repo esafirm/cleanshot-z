@@ -103,6 +103,62 @@ final class CompressionTests: XCTestCase {
         XCTAssertTrue(export.filename.hasSuffix(".jpg"))
     }
 
+    /// When the save folder is gone, for example an unplugged drive, the parts are joined into the
+    /// recovery folder instead of being thrown away with the temporary folder.
+    @MainActor
+    func testFootageIsKeptWhenTheSaveFolderIsGone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("1.mp4"), second = folder.appendingPathComponent("2.mp4")
+        try await writeNoiseVideo(to: first)
+        try await writeNoiseVideo(to: second)
+        let unplugged = URL(fileURLWithPath: "/Volumes/\(UUID().uuidString)/Recording.mp4")
+        do {
+            _ = try await Recording.join([first, second], into: unplugged)
+            XCTFail("Joining onto a missing volume should fail")
+        } catch {}
+
+        let recovery = folder.appendingPathComponent("Recovered", isDirectory: true)
+        let keptFile = await RecordingRecovery.keep([first, second], named: "Recording", in: recovery)
+        let kept = try XCTUnwrap(keptFile)
+        XCTAssertEqual(kept.lastPathComponent, "Recording.mp4")
+        let duration = try await AVURLAsset(url: kept).load(.duration).seconds
+        XCTAssertEqual(duration, 2, accuracy: 0.2)
+
+        // A second failure with the same name doesn't overwrite the first.
+        let again = folder.appendingPathComponent("3.mp4")
+        try await writeNoiseVideo(to: again)
+        let keptAgain = await RecordingRecovery.keep([again], named: "Recording", in: recovery)
+        let againKept = try XCTUnwrap(keptAgain)
+        XCTAssertEqual(againKept.lastPathComponent, "Recording 2.mp4")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: again.path))
+    }
+
+    /// Parts that can't be joined are still kept as they are.
+    func testUnjoinablePartsAreKeptAsTheyAre() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("1.mp4"), second = folder.appendingPathComponent("2.mp4")
+        try Data("not a video".utf8).write(to: first)
+        try Data("still not a video".utf8).write(to: second)
+        let recovery = folder.appendingPathComponent("Recovered", isDirectory: true)
+        let keptFile = await RecordingRecovery.keep([first, second], named: "Recording", in: recovery)
+        let kept = try XCTUnwrap(keptFile)
+        XCTAssertEqual(kept.lastPathComponent, "Recording")
+        let contents = try FileManager.default.contentsOfDirectory(atPath: kept.path).sorted()
+        XCTAssertEqual(contents, ["Part 1.mp4", "Part 2.mp4"])
+    }
+
+    func testNothingIsKeptWithoutFootage() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let empty = folder.appendingPathComponent("1.mp4")
+        FileManager.default.createFile(atPath: empty.path, contents: Data())
+        let kept = await RecordingRecovery.keep([empty], named: "Recording", in: folder.appendingPathComponent("Recovered"))
+        XCTAssertNil(kept)
+    }
+
     private func writeNoiseVideo(to url: URL) async throws {
         let width = 320, height = 240
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)

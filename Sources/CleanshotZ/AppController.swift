@@ -109,6 +109,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var captureInProgress = false
     private var requestedPermission = false
     private var quitAfterRecording = false
+    /// GIFs being made from finished recordings, one after another. Quitting waits for them.
+    private var gifConversion: Task<Void, Never>?
 
     var selectionConstraint: SelectionConstraint {
         if selectionAspect == "fixed" { return .fixed(fixedSize) }
@@ -382,10 +384,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let recording else { return .terminateNow }
+        if let recording {
+            quitAfterRecording = true
+            recording.stop()
+            return .terminateLater
+        }
+        guard gifConversion != nil else { return .terminateNow }
         quitAfterRecording = true
-        recording.stop()
+        finishQuit()
         return .terminateLater
+    }
+
+    /// Lets a deferred quit go ahead once every GIF still being made is written or its video kept.
+    private func finishQuit() {
+        guard quitAfterRecording else { return }
+        Task {
+            await gifConversion?.value
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -894,11 +910,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                         }
                     }
                 case let .failure(error):
-                    showError("Couldn’t save the recording", error.localizedDescription)
+                    showSaveError("Couldn’t save the recording", error)
                 case nil:
                     break
                 }
-                if quitAfterRecording { NSApp.reply(toApplicationShouldTerminate: true) }
+                finishQuit()
             }
             recordingDidChange()
             await recording.start()
@@ -908,14 +924,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private func makeGIF(from video: URL, on screen: NSScreen?) {
         let destination = outputFolder.appendingPathComponent(captureFilename("Recording", extension: "gif"))
         showToast(symbol: "photo.stack", title: "Creating GIF…")
-        Task {
-            defer { try? FileManager.default.removeItem(at: video) }
+        let previous = gifConversion
+        let conversion = Task {
+            await previous?.value
             do {
                 try await GIFEncoder.convert(video, to: destination)
-                if !quitAfterRecording { show(.screenshot(try loadGIF(destination)), on: screen) }
+                try? FileManager.default.removeItem(at: video)
             } catch {
-                showError("Couldn’t create the GIF", error.localizedDescription)
+                // The temporary video is the only copy of the recording, so it is kept for another try.
+                let name = destination.deletingPathExtension().lastPathComponent
+                let kept = await RecordingRecovery.keep([video], named: name)
+                showSaveError("Couldn’t create the GIF", kept.map { RecordingSaveError(underlying: error, recovered: $0) } ?? error)
+                return
             }
+            if !quitAfterRecording {
+                do { show(.screenshot(try loadGIF(destination)), on: screen) } catch {
+                    showError("Couldn’t open the GIF", error.localizedDescription)
+                }
+            }
+        }
+        gifConversion = conversion
+        Task {
+            await conversion.value
+            if gifConversion == conversion { gifConversion = nil }
         }
     }
 
@@ -1693,6 +1724,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         alert.informativeText = message
         NSApp.activate()
         alert.runModal()
+    }
+
+    /// Like `showError`, and when the footage was kept elsewhere, says where and offers to show it.
+    private func showSaveError(_ title: String, _ error: Error) {
+        guard let saved = error as? RecordingSaveError else { return showError(title, error.localizedDescription) }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        let place = (saved.recovered.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
+        alert.informativeText = "\(saved.underlying.localizedDescription)\n\nWhat you recorded was kept in \(place)."
+        alert.addButton(withTitle: "Show in Finder")
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([saved.recovered])
+        }
     }
 }
 
