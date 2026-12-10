@@ -675,14 +675,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Which crop edges a drag changes. All four means the whole crop moves.
-    private struct CropEdges: OptionSet {
-        let rawValue: Int
-        static let left = Self(rawValue: 1), right = Self(rawValue: 2), top = Self(rawValue: 4), bottom = Self(rawValue: 8)
-        static let all: Self = [.left, .right, .top, .bottom]
-    }
-
-    private var cropDrag: (edges: CropEdges, start: CGPoint, rect: CGRect)?
+    private var cropDrag: (edges: RectEdges, start: CGPoint, rect: CGRect)?
     private var isCropping: Bool { document.cropDraft != nil }
 
     /// The part of the image on screen: everything while cropping, otherwise just the cropped area.
@@ -776,35 +769,12 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         label.draw(at: CGPoint(x: plate.minX + 7, y: plate.minY + 3))
     }
 
-    private func cropEdges(at viewPoint: CGPoint, in crop: CGRect) -> CropEdges? {
-        let frame = toView(crop), grab: CGFloat = 10
-        guard frame.insetBy(dx: -grab, dy: -grab).contains(viewPoint) else { return nil }
-        var edges: CropEdges = []
-        if abs(viewPoint.x - frame.minX) <= grab { edges.insert(.left) }
-        if abs(viewPoint.x - frame.maxX) <= grab { edges.insert(.right) }
-        if abs(viewPoint.y - frame.minY) <= grab { edges.insert(.top) }
-        if abs(viewPoint.y - frame.maxY) <= grab { edges.insert(.bottom) }
-        return edges.isEmpty ? .all : edges
-    }
-
     private func dragCrop(to point: CGPoint) {
         guard let drag = cropDrag else { return }
         let full = document.fullRect
-        let dx = point.x - drag.start.x, dy = point.y - drag.start.y
-        var rect = drag.rect
-        if drag.edges == .all {
-            rect.origin.x = min(max(rect.minX + dx, 0), full.width - rect.width)
-            rect.origin.y = min(max(rect.minY + dy, 0), full.height - rect.height)
-        } else if drag.edges.isEmpty {
-            rect = CGRect(from: drag.start, to: point)
-        } else {
-            var minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
-            if drag.edges.contains(.left) { minX += dx }
-            if drag.edges.contains(.right) { maxX += dx }
-            if drag.edges.contains(.top) { minY += dy }
-            if drag.edges.contains(.bottom) { maxY += dy }
-            rect = CGRect(from: CGPoint(x: minX, y: minY), to: CGPoint(x: maxX, y: maxY))
-        }
+        // No edges means a fresh crop drawn from where the drag started.
+        let rect = drag.edges.isEmpty ? CGRect(from: drag.start, to: point)
+            : drag.edges.apply(CGVector(dx: point.x - drag.start.x, dy: point.y - drag.start.y), to: drag.rect, within: full)
         document.cropDraft = rect.intersection(full)
     }
 
@@ -854,7 +824,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
             }
             // Outside the current crop, a drag draws a new one.
             let clamped = CGPoint(x: min(max(point.x, 0), document.size.width), y: min(max(point.y, 0), document.size.height))
-            cropDrag = cropEdges(at: viewPoint, in: crop).map { ($0, point, crop) } ?? ([], clamped, crop)
+            cropDrag = RectEdges.hit(viewPoint, in: toView(crop), grab: 10).map { ($0, point, crop) } ?? ([], clamped, crop)
             return
         }
 

@@ -321,13 +321,6 @@ final class SelectionView: NSView {
 
     // MARK: Confirmed area
 
-    /// Which edges an adjustment drag moves. All four moves the whole area.
-    private struct Edges: OptionSet {
-        let rawValue: Int
-        static let left = Self(rawValue: 1), right = Self(rawValue: 2), top = Self(rawValue: 4), bottom = Self(rawValue: 8)
-        static let all: Self = [.left, .right, .top, .bottom]
-    }
-
     /// The held area while recording options are open. Windows can't be adjusted.
     var confirmed: (rect: CGRect, isWindow: Bool)? {
         didSet {
@@ -335,7 +328,7 @@ final class SelectionView: NSView {
             window?.invalidateCursorRects(for: self)
         }
     }
-    private var adjust: (edges: Edges, start: CGPoint, rect: CGRect)?
+    private var adjust: (edges: RectEdges, start: CGPoint, rect: CGRect)?
 
     func proposeArea(_ rect: CGRect) {
         selection?.propose(SelectionResult(source: .display(displayID, rect), screen: screen, copy: false, area: rect, frozen: nil),
@@ -350,33 +343,13 @@ final class SelectionView: NSView {
         proposeArea(rect)
     }
 
-    private func edges(at point: CGPoint, in rect: CGRect) -> Edges? {
-        let grab: CGFloat = 8
-        guard rect.insetBy(dx: -grab, dy: -grab).contains(point) else { return nil }
-        var edges: Edges = []
-        if abs(point.x - rect.minX) <= grab { edges.insert(.left) }
-        if abs(point.x - rect.maxX) <= grab { edges.insert(.right) }
-        if abs(point.y - rect.minY) <= grab { edges.insert(.top) }
-        if abs(point.y - rect.maxY) <= grab { edges.insert(.bottom) }
-        return edges.isEmpty ? .all : edges
-    }
-
     private func adjusted(to point: CGPoint) -> CGRect? {
         guard let adjust else { return nil }
-        let dx = point.x - adjust.start.x, dy = point.y - adjust.start.y
-        var rect = adjust.rect
-        if adjust.edges == .all {
-            rect.origin.x = min(max(rect.minX + dx, bounds.minX), bounds.maxX - rect.width)
-            rect.origin.y = min(max(rect.minY + dy, bounds.minY), bounds.maxY - rect.height)
-            return rect
-        }
-        var minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
-        if adjust.edges.contains(.left) { minX += dx }
-        if adjust.edges.contains(.right) { maxX += dx }
-        if adjust.edges.contains(.top) { minY += dy }
-        if adjust.edges.contains(.bottom) { maxY += dy }
-        rect = CGRect(from: CGPoint(x: minX, y: minY), to: CGPoint(x: maxX, y: maxY)).integral.intersection(bounds)
-        return rect.width >= 20 && rect.height >= 20 ? rect : nil
+        let delta = CGVector(dx: point.x - adjust.start.x, dy: point.y - adjust.start.y)
+        let rect = adjust.edges.apply(delta, to: adjust.rect, within: bounds)
+        if adjust.edges == .all { return rect }
+        let resized = rect.integral.intersection(bounds)
+        return resized.width >= 20 && resized.height >= 20 ? resized : nil
     }
 
     private func drawHandles(around rect: CGRect) {
@@ -437,7 +410,7 @@ final class SelectionView: NSView {
         cursor = convert(event.locationInWindow, from: nil)
         let copy = event.modifierFlags.contains(.control)
         if let confirmed {
-            if !confirmed.isWindow, let edges = edges(at: cursor, in: confirmed.rect) {
+            if !confirmed.isWindow, let edges = RectEdges.hit(cursor, in: confirmed.rect, grab: 8) {
                 adjust = (edges, cursor, confirmed.rect)
                 return
             }
@@ -740,5 +713,36 @@ final class SelectionView: NSView {
         let border = NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: 13, yRadius: 13)
         border.lineWidth = 2
         border.stroke()
+    }
+}
+
+/// Which edges of a rectangle a drag moves. All four moves the whole rectangle.
+struct RectEdges: OptionSet {
+    let rawValue: Int
+    static let minX = Self(rawValue: 1), maxX = Self(rawValue: 2), minY = Self(rawValue: 4), maxY = Self(rawValue: 8)
+    static let all: Self = [.minX, .maxX, .minY, .maxY]
+
+    /// The edges within `grab` of `point`, `.all` further inside the rectangle, or nil outside it.
+    static func hit(_ point: CGPoint, in rect: CGRect, grab: CGFloat) -> RectEdges? {
+        guard rect.insetBy(dx: -grab, dy: -grab).contains(point) else { return nil }
+        var edges: RectEdges = []
+        if abs(point.x - rect.minX) <= grab { edges.insert(.minX) }
+        if abs(point.x - rect.maxX) <= grab { edges.insert(.maxX) }
+        if abs(point.y - rect.minY) <= grab { edges.insert(.minY) }
+        if abs(point.y - rect.maxY) <= grab { edges.insert(.maxY) }
+        return edges.isEmpty ? .all : edges
+    }
+
+    /// `rect` with these edges dragged by `delta`. Moving all four keeps the size and stays inside `bounds`.
+    func apply(_ delta: CGVector, to rect: CGRect, within bounds: CGRect) -> CGRect {
+        if self == .all {
+            var moved = rect
+            moved.origin.x = min(max(rect.minX + delta.dx, bounds.minX), bounds.maxX - rect.width)
+            moved.origin.y = min(max(rect.minY + delta.dy, bounds.minY), bounds.maxY - rect.height)
+            return moved
+        }
+        let low = CGPoint(x: rect.minX + (contains(.minX) ? delta.dx : 0), y: rect.minY + (contains(.minY) ? delta.dy : 0))
+        let high = CGPoint(x: rect.maxX + (contains(.maxX) ? delta.dx : 0), y: rect.maxY + (contains(.maxY) ? delta.dy : 0))
+        return CGRect(from: low, to: high)
     }
 }
