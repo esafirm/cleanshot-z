@@ -221,7 +221,7 @@ struct HistoryView: View {
     @ObservedObject var model: HistoryModel
     @ObservedObject var history: CaptureHistory
     @State private var appeared = false
-    static let bandHeight: CGFloat = 420
+    private static let bandHeight: CGFloat = 420
 
     init(model: HistoryModel) {
         self.model = model

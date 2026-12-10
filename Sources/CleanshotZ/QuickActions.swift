@@ -2,6 +2,20 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
+/// A capture waiting in Quick Preview.
+enum PreviewItem {
+    case screenshot(CaptureResult)
+    case recording(VideoPreview)
+
+    /// Stable identity, used to cross-fade between captures.
+    var id: String {
+        switch self {
+        case let .screenshot(result): result.id.uuidString
+        case let .recording(video): video.url.path
+        }
+    }
+}
+
 extension CaptureResult {
     /// Puts the capture on the clipboard. A saved capture goes on as its file plus the image data,
     /// so it pastes into Finder, chats and image editors alike.

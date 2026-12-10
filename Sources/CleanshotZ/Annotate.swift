@@ -247,8 +247,8 @@ final class AnnotationDocument: ObservableObject {
 
     let image: CGImage
     var size: CGSize { CGSize(width: image.width, height: image.height) }
-    private(set) lazy var pixelated: CGImage? = Self.pixelate(image)
-    private(set) lazy var blurred: CGImage? = Self.blur(image)
+    private lazy var pixelated: CGImage? = Self.pixelate(image)
+    private lazy var blurred: CGImage? = Self.blur(image)
     /// The backdrop around the screenshot, or nil for none.
     @Published var background: BackgroundStyle?
     @Published var showsBackgroundPanel = false
@@ -1318,7 +1318,7 @@ private struct DragHandle: NSViewRepresentable {
     func updateNSView(_ view: DragHandleView, context: Context) {}
 }
 
-final class DragHandleView: NSView, NSDraggingSource {
+private final class DragHandleView: NSView, NSDraggingSource {
     private let document: AnnotationDocument
 
     init(document: AnnotationDocument) {

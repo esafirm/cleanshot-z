@@ -4,19 +4,6 @@ import Carbon
 import Quartz
 import SwiftUI
 
-enum PreviewItem {
-    case screenshot(CaptureResult)
-    case recording(VideoPreview)
-
-    /// Stable identity, used to cross-fade between captures.
-    var id: String {
-        switch self {
-        case let .screenshot(result): result.id.uuidString
-        case let .recording(video): video.url.path
-        }
-    }
-}
-
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Cleanshot Z"
