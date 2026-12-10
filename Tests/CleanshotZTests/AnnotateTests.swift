@@ -91,6 +91,15 @@ final class CropTests: XCTestCase {
 final class BackgroundTests: XCTestCase {
     private func blankImage() throws -> CGImage { try AnnotateTests().blankImage() }
 
+    func testPreviewDownscalesOnlyLargeImages() throws {
+        let small = try AnnotateTests().blankImage(width: 200, height: 100)
+        XCTAssertTrue(AnnotationDocument.downscaled(small, maxPixels: 300) === small)
+        let large = try AnnotateTests().blankImage(width: 6000, height: 3000)
+        let preview = AnnotationDocument.downscaled(large, maxPixels: 3000)
+        XCTAssertEqual(preview.width, 3000)
+        XCTAssertEqual(preview.height, 1500)
+    }
+
     func testBackgroundPadsAndAppliesAspect() throws {
         let document = AnnotationDocument(image: try blankImage())
         var style = BackgroundStyle()

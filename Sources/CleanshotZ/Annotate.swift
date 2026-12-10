@@ -254,6 +254,10 @@ final class AnnotationDocument: ObservableObject {
     @Published var showsBackgroundPanel = false
     private lazy var wallpaper: CGImage? = NSScreen.main.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
         .flatMap { NSImage(contentsOf: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+    /// Scaled-down copies for the canvas while it shows the image well below its pixel size. Export uses the originals.
+    private var previews: [ObjectIdentifier: CGImage] = [:]
+    private var drawsPreview = false
+    static let previewPixels = 3000
 
     @Published private(set) var annotations: [Annotation] = []
     @Published var tool: AnnotationTool = .arrow {
@@ -433,14 +437,20 @@ final class AnnotationDocument: ObservableObject {
 
     /// Draws the capture and its annotations in a context whose origin is the image's top-left corner.
     /// `decorated` adds the background and keeps the screenshot inside its crop. Cropping turns it off.
-    func draw(in context: CGContext, including draft: Annotation? = nil, excluding hidden: UUID? = nil, decorated: Bool = true) {
+    /// `display` is set when drawing on screen: points per image pixel and the screen's backing scale.
+    func draw(in context: CGContext, including draft: Annotation? = nil, excluding hidden: UUID? = nil, decorated: Bool = true,
+              display: (scale: CGFloat, backing: CGFloat)? = nil) {
+        // Shadows ignore the transform, so the blur is given in the context's own units.
+        let shadowScale = display?.scale ?? 1
+        drawsPreview = display.map { CGFloat(max(image.width, image.height)) * $0.scale * $0.backing <= CGFloat(Self.previewPixels) } ?? false
+        defer { drawsPreview = false }
         let marks = annotations.filter { $0.id != hidden } + (draft.map { [$0] } ?? [])
         let path = imagePath(decorated: decorated)
         if decorated, let background {
             drawBackground(background, in: context)
             if background.shadow {
                 context.saveGState()
-                let blur = max(12, background.padding * max(outputRect.width, outputRect.height) * 0.45)
+                let blur = max(12, background.padding * max(outputRect.width, outputRect.height) * 0.45) * shadowScale
                 context.setShadow(offset: .zero, blur: blur, color: NSColor.black.withAlphaComponent(0.4).cgColor)
                 context.addPath(path)
                 context.setFillColor(NSColor.black.cgColor)
@@ -451,7 +461,7 @@ final class AnnotationDocument: ObservableObject {
         context.saveGState()
         context.addPath(path)
         context.clip()
-        drawImage(image, in: fullRect, context: context)
+        drawImage(shown(image), in: fullRect, context: context)
         // Pixelate and blur change the picture itself, so they go first and stay inside it.
         for mark in marks where mark.isEffect { draw(mark, in: context) }
         let spots = marks.compactMap { mark -> CGRect? in if case let .spotlight(rect) = mark.shape { rect } else { nil } }
@@ -498,7 +508,7 @@ final class AnnotationDocument: ObservableObject {
             // Fill the area, cropping the wallpaper's overflow.
             let scale = max(rect.width / CGFloat(wallpaper.width), rect.height / CGFloat(wallpaper.height))
             let size = CGSize(width: CGFloat(wallpaper.width) * scale, height: CGFloat(wallpaper.height) * scale)
-            drawImage(wallpaper, in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+            drawImage(shown(wallpaper), in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
                                            width: size.width, height: size.height), context: context)
         }
     }
@@ -561,11 +571,11 @@ final class AnnotationDocument: ObservableObject {
         case let .pixelate(rect):
             guard let pixelated else { break }
             context.clip(to: rect)
-            drawImage(pixelated, in: CGRect(origin: .zero, size: size), context: context)
+            drawImage(shown(pixelated), in: CGRect(origin: .zero, size: size), context: context)
         case let .blur(rect):
             guard let blurred else { break }
             context.clip(to: rect)
-            drawImage(blurred, in: CGRect(origin: .zero, size: size), context: context)
+            drawImage(shown(blurred), in: CGRect(origin: .zero, size: size), context: context)
         case .spotlight:
             break
         case let .text(string, origin):
@@ -609,6 +619,28 @@ final class AnnotationDocument: ObservableObject {
         ])
         path.closeSubpath()
         return path
+    }
+
+    /// The image to draw: a cached scaled-down copy while drawing a preview, otherwise the original.
+    private func shown(_ full: CGImage) -> CGImage {
+        guard drawsPreview else { return full }
+        if let cached = previews[ObjectIdentifier(full)] { return cached }
+        let small = Self.downscaled(full, maxPixels: Self.previewPixels)
+        previews[ObjectIdentifier(full)] = small
+        return small
+    }
+
+    static func downscaled(_ image: CGImage, maxPixels: Int) -> CGImage {
+        let longest = max(image.width, image.height)
+        guard longest > maxPixels else { return image }
+        let scale = CGFloat(maxPixels) / CGFloat(longest)
+        let width = max(1, Int(CGFloat(image.width) * scale)), height = max(1, Int(CGFloat(image.height) * scale))
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
     }
 
     static func blur(_ image: CGImage) -> CGImage? {
@@ -792,7 +824,8 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         context.translateBy(x: rect.minX, y: rect.minY)
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: -visible.minX, y: -visible.minY)
-        document.draw(in: context, including: draft, excluding: editingText?.id, decorated: !isCropping)
+        document.draw(in: context, including: draft, excluding: editingText?.id, decorated: !isCropping,
+                      display: (scale, window?.backingScaleFactor ?? 2))
         context.restoreGState()
 
         if let crop = document.cropDraft {
@@ -1059,7 +1092,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         let backing = NSScreen.atPointer?.backingScaleFactor ?? 2
         let chrome = CGSize(width: 56, height: 52 + 52 + 56)
         let ideal = CGSize(width: document.size.width / backing + chrome.width, height: document.size.height / backing + chrome.height)
-        let size = CGSize(width: min(max(ideal.width, 760), visible.width * 0.9),
+        let size = CGSize(width: min(max(ideal.width, 900), visible.width * 0.9),
                           height: min(max(ideal.height, 480), visible.height * 0.9))
         window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
