@@ -17,6 +17,7 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Bundle ID rename.** macOS asks for screen recording, camera and microphone again, and settings from the Framemark build carry over.
 - **Recording.** Pause and the joining of segments, camera bubble, scrolling capture, in-app OCR, hiding desktop icons.
 - **Quick Preview.** Quick Look, Open With and Open in Mail, auto-close, the eyedropper.
+- **Quick Preview stack gestures.** Tested only with scroll events handed straight to the panel, so a real trackpad swipe reaching the panel is unchecked. With a few captures stacked: slide down to fold into the tab and slide up or click to bring it back, swipe a card toward the screen edge to close it, then swipe again without moving the pointer to close the card that slid under it. Check that the 60pt fold and 80pt close distances feel right, and the slide, fold and close animations.
 - **Pinned screenshots.** Drag, zoom and the right-click menu.
 - **History.** Restoring videos, including a recording saved to another drive, which is linked instead of copied. Also the after-capture actions.
 - **Size fields.** The capture bar and recording options show pixels, and typing a size gives the matching area on Retina and non-Retina screens.
