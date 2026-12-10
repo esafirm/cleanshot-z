@@ -1659,7 +1659,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func removeCurrentPreview() {
         guard currentItem != nil else { return }
         items.remove(at: itemIndex)
-        itemIndex = max(0, min(itemIndex, items.count - 1))
+        // The cards above move down a place, so the one now under the pointer is the next older capture.
+        itemIndex = max(0, min(itemIndex - 1, items.count - 1))
         if items.isEmpty { hidePreview() } else { fitPreview() }
         refreshMenu()
     }
