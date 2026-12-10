@@ -8,6 +8,8 @@ final class ConfirmModel: ObservableObject {
     @Published var purpose: CapturePurpose = .recording
     /// Area size in points.
     @Published var size: CGSize = .zero
+    /// Pixels per point on the area's screen. The wells show pixels, like the selection badge.
+    var scale: CGFloat = 2
     @Published var isWindow = false
     var onSubmit: (Bool) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
@@ -173,19 +175,13 @@ struct RecordingOptionsView: View {
     }
 
     private func well(_ side: WritableKeyPath<CGSize, CGFloat>) -> some View {
-        TextField("", value: Binding {
-            Int(model.size[keyPath: side].rounded())
-        } set: { value in
+        SizeWell(value: Binding {
+            Int((model.size[keyPath: side] * model.scale).rounded())
+        } set: { pixels in
             var size = model.size
-            size[keyPath: side] = CGFloat(value)
+            size[keyPath: side] = (CGFloat(pixels) / model.scale).rounded()
             model.onResize(size)
-        }, format: .number.grouping(.never))
-        .textFieldStyle(.plain)
-        .multilineTextAlignment(.center)
-        .font(.system(size: 17, weight: .medium).monospacedDigit())
-        .foregroundStyle(.white)
-        .frame(width: 64, height: 34)
-        .background(RoundedRectangle(cornerRadius: HUD.wellRadius, style: .continuous).fill(HUD.well))
+        })
         .disabled(model.isWindow)
     }
 }

@@ -170,8 +170,10 @@ struct PickerView: View {
     private var sizePanel: some View {
         HStack(spacing: 8) {
             SizeWell(value: sizeBinding(\.width))
+                .help("Width in pixels. Type a size to capture a fixed area.")
             Text(verbatim: "×").font(.system(size: 15)).foregroundStyle(.white.opacity(0.55))
             SizeWell(value: sizeBinding(\.height))
+                .help("Height in pixels. Type a size to capture a fixed area.")
             HUDDivider()
             Menu {
                 Picker("Shape", selection: $app.selectionAspect) {
@@ -207,13 +209,15 @@ struct PickerView: View {
         .hudPanel()
     }
 
+    /// Shown in pixels like the selection badge. The stored sizes are points.
     private func sizeBinding(_ side: WritableKeyPath<CGSize, CGFloat>) -> Binding<Int> {
-        Binding {
+        let scale = NSScreen.atPointer?.backingScaleFactor ?? 2
+        return Binding {
             let size = app.selectionAspect == "fixed" ? app.fixedSize : (app.lastArea?.rect.size ?? app.fixedSize)
-            return Int(size[keyPath: side])
-        } set: { value in
+            return Int((size[keyPath: side] * scale).rounded())
+        } set: { pixels in
             var size = app.selectionAspect == "fixed" ? app.fixedSize : (app.lastArea?.rect.size ?? app.fixedSize)
-            size[keyPath: side] = CGFloat(min(max(value, 10), 10_000))
+            size[keyPath: side] = (CGFloat(min(max(pixels, 10), 20_000)) / scale).rounded()
             app.fixedSize = size
             app.selectionAspect = "fixed"
         }
@@ -221,7 +225,7 @@ struct PickerView: View {
 }
 
 /// A dark numeric well, like the width and height fields in CleanShot's bar.
-private struct SizeWell: View {
+struct SizeWell: View {
     @Binding var value: Int
 
     var body: some View {
@@ -232,7 +236,6 @@ private struct SizeWell: View {
             .foregroundStyle(.white)
             .frame(width: 66, height: 36)
             .background(RoundedRectangle(cornerRadius: HUD.wellRadius, style: .continuous).fill(HUD.well))
-            .help("Type a size to capture a fixed area")
     }
 }
 

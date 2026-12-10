@@ -224,7 +224,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case "recording-options", "scrolling-options":
             let model = ConfirmModel()
             model.purpose = demo == "recording-options" ? .recording : .scrolling
-            model.size = CGSize(width: 1920, height: 786)
+            model.size = CGSize(width: 960, height: 393)
+            model.scale = 2
             microphone = true
             systemAudio = true
             showStage(size: CGSize(width: 520, height: 360), backdrop: backdrop) {
@@ -740,6 +741,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let frame = selection.confirmedFrame
         confirmModel.purpose = purpose
         confirmModel.size = frame.size
+        confirmModel.scale = result.screen.backingScaleFactor
         confirmModel.isWindow = result.area == nil
         confirmModel.onSubmit = { [weak selection] alternate in selection?.submit(alternate: alternate) }
         confirmModel.onResize = { [weak selection] size in selection?.resizeConfirmed(to: size) }
