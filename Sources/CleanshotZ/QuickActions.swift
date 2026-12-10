@@ -26,11 +26,20 @@ extension CaptureResult {
         guard pasteboard.setData(data, forType: pasteboardType) else { throw CaptureError.clipboard }
     }
 
-    /// Writes the capture into `folder`, unless an earlier save already put it there, and returns the file.
+    /// Writes the capture into `folder` and returns the file. An earlier save of the same capture is reused.
+    /// A different file with the same name is kept, and the capture gets a numbered name instead.
     @discardableResult
     func save(in folder: URL) throws -> URL {
-        let url = folder.appendingPathComponent(filename)
-        if !FileManager.default.fileExists(atPath: url.path) { try data.write(to: url) }
+        let first = folder.appendingPathComponent(filename)
+        let base = first.deletingPathExtension().lastPathComponent, ext = first.pathExtension
+        var url = first, number = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
+            if size == data.count, (try? Data(contentsOf: url)) == data { return url }
+            url = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)")
+            number += 1
+        }
+        try data.write(to: url, options: .withoutOverwriting)
         return url
     }
 

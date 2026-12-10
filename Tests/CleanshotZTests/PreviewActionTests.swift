@@ -46,4 +46,19 @@ final class PreviewActionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), result.data)
         XCTAssertEqual(try result.temporaryFile(), url)
     }
+
+    func testSaveReusesItsOwnFileAndKeepsOthers() throws {
+        let result = try marked()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("save-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = try result.save(in: folder)
+        XCTAssertEqual(first.lastPathComponent, result.filename)
+        XCTAssertEqual(try result.save(in: folder), first, "Saving the same capture again reuses its file")
+
+        try Data([1, 2, 3]).write(to: first)
+        let second = try result.save(in: folder)
+        XCTAssertNotEqual(second, first)
+        XCTAssertEqual(try Data(contentsOf: first), Data([1, 2, 3]), "A different file with the name is kept")
+        XCTAssertEqual(try Data(contentsOf: second), result.data)
+    }
 }
