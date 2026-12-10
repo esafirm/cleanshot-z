@@ -18,6 +18,8 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     let file: String
     let width: Int
     let height: Int
+    /// Path of a recording kept where it was saved instead of copied, because it is on another drive.
+    var original: String?
 
     var aspect: CGFloat { width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 1.6 }
 }
@@ -45,10 +47,12 @@ final class CaptureHistory: ObservableObject {
         }
     }
 
-    func url(for entry: HistoryEntry) -> URL { folder.appendingPathComponent(entry.file) }
+    func url(for entry: HistoryEntry) -> URL {
+        entry.original.map { URL(fileURLWithPath: $0) } ?? folder.appendingPathComponent(entry.file)
+    }
     private func thumbnailURL(for id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString)-thumb.png") }
 
-    /// Copies a capture into the history folder. Videos are copied off the main thread.
+    /// Copies a capture into the history folder, or links a recording that is on another drive.
     func add(_ item: PreviewItem) {
         let id = UUID()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -66,17 +70,37 @@ final class CaptureHistory: ObservableObject {
             if let thumbnail = Self.thumbnail(of: result.data) { saveThumbnail(thumbnail, id: id) }
             insert(entry)
         case let .recording(video):
-            let size = video.thumbnail.flatMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
-            let entry = HistoryEntry(id: id, date: .now, kind: .video, name: video.url.lastPathComponent,
-                                     file: "\(id.uuidString).\(video.url.pathExtension.isEmpty ? "mp4" : video.url.pathExtension)",
-                                     width: size?.width ?? 0, height: size?.height ?? 0)
-            if let size { saveThumbnail(size, id: id) }
-            let source = video.url, destination = url(for: entry)
-            Task.detached(priority: .utility) {
-                guard (try? FileManager.default.copyItem(at: source, to: destination)) != nil else { return }
-                await MainActor.run { self.insert(entry) }
-            }
+            let thumbnail = video.thumbnail.flatMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+            addVideo(at: video.url, thumbnail: thumbnail, copy: Self.sameVolume(video.url, folder))
         }
+    }
+
+    /// Records a video. On the same drive the copy is an APFS clone and costs almost nothing, so it is copied
+    /// off the main thread. On another drive it is linked instead, and restoring needs the original file.
+    func addVideo(at source: URL, thumbnail: CGImage?, copy: Bool) {
+        let id = UUID()
+        let ext = source.pathExtension.isEmpty ? "mp4" : source.pathExtension
+        let entry = HistoryEntry(id: id, date: .now, kind: .video, name: source.lastPathComponent,
+                                 file: "\(id.uuidString).\(ext)", width: thumbnail?.width ?? 0,
+                                 height: thumbnail?.height ?? 0, original: copy ? nil : source.path)
+        if let thumbnail { saveThumbnail(thumbnail, id: id) }
+        guard copy else {
+            insert(entry)
+            return
+        }
+        let destination = url(for: entry)
+        Task.detached(priority: .utility) {
+            guard (try? FileManager.default.copyItem(at: source, to: destination)) != nil else { return }
+            await MainActor.run { self.insert(entry) }
+        }
+    }
+
+    nonisolated static func sameVolume(_ a: URL, _ b: URL) -> Bool {
+        func volume(_ url: URL) -> NSObject? {
+            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        }
+        guard let first = volume(a), let second = volume(b) else { return false }
+        return first.isEqual(second)
     }
 
     private func insert(_ entry: HistoryEntry) {
@@ -85,7 +109,8 @@ final class CaptureHistory: ObservableObject {
     }
 
     func remove(_ entry: HistoryEntry) {
-        try? FileManager.default.removeItem(at: url(for: entry))
+        // A linked recording is the user's own file, so only the history entry goes.
+        if entry.original == nil { try? FileManager.default.removeItem(at: url(for: entry)) }
         try? FileManager.default.removeItem(at: thumbnailURL(for: entry.id))
         thumbnails[entry.id] = nil
         entries.removeAll { $0.id == entry.id }

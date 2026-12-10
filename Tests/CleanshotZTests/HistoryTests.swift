@@ -71,4 +71,21 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(history.entries.count, 1)
         XCTAssertEqual(model.selection, history.entries[0].id)
     }
+
+    func testLinkedVideoKeepsOriginalFile() throws {
+        let history = CaptureHistory(folder: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let video = folder.appendingPathComponent("outside.mp4")
+        try Data([1, 2, 3]).write(to: video)
+        XCTAssertTrue(CaptureHistory.sameVolume(video, folder))
+
+        history.addVideo(at: video, thumbnail: nil, copy: false)
+        let entry = try XCTUnwrap(history.entries.first)
+        XCTAssertEqual(history.url(for: entry).path, video.path)
+        XCTAssertEqual(CaptureHistory(folder: folder).entries, history.entries)
+
+        history.remove(entry)
+        XCTAssertTrue(history.entries.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: video.path), "The user's own file stays")
+    }
 }
