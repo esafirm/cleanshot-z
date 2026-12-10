@@ -3,6 +3,23 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension CaptureResult {
+    /// Puts the capture on the clipboard. A saved capture goes on as its file plus the image data,
+    /// so it pastes into Finder, chats and image editors alike.
+    func copyToPasteboard() throws {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if let fileURL { pasteboard.writeObjects([fileURL as NSURL]) }
+        guard pasteboard.setData(data, forType: pasteboardType) else { throw CaptureError.clipboard }
+    }
+
+    /// Writes the capture into `folder`, unless an earlier save already put it there, and returns the file.
+    @discardableResult
+    func save(in folder: URL) throws -> URL {
+        let url = folder.appendingPathComponent(filename)
+        if !FileManager.default.fileExists(atPath: url.path) { try data.write(to: url) }
+        return url
+    }
+
     /// The capture's file, writing it to a temporary folder first when it isn't on disk yet.
     /// Other apps, Mail and Quick Look need a file.
     func temporaryFile() throws -> URL {

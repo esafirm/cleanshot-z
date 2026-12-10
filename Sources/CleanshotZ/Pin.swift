@@ -27,20 +27,12 @@ final class PinWindow: NSObject, NSWindowDelegate {
             size = CGSize(width: (size.width * fit).rounded(), height: (size.height * fit).rounded())
         }
         naturalSize = size
-        panel = CapturePanel(contentRect: CGRect(origin: .zero, size: size),
-                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Pinned Screenshot",
+                                     behavior: NSPanel.everySpace, shadow: true)
         content = PinContentView(image: result.image)
         super.init()
-        panel.title = "Pinned Screenshot"
-        panel.level = .floating
         panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.delegate = self
         panel.contentView = content
         content.owner = self

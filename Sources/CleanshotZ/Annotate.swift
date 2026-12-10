@@ -1123,9 +1123,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         do {
             switch outcome {
             case .copied:
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                guard pasteboard.setData(export.data, forType: export.pasteboardType) else { throw CaptureError.clipboard }
+                try export.copyToPasteboard()
             case .saved:
                 try export.data.write(to: folder.appendingPathComponent(export.filename),
                               options: .withoutOverwriting)

@@ -33,14 +33,8 @@ final class CameraBubble: NSObject {
         panel = CameraPanel(contentRect: CGRect(x: 0, y: 0, width: 210, height: 210),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.configureOverlay(title: "Camera", behavior: NSPanel.everySpace)
         panel.isMovableByWindowBackground = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.title = "Camera"
         panel.contentView = view
         view.menuProvider = { [weak self] in self?.menu() }
         layout()

@@ -48,6 +48,36 @@ final class CapturePanel: NSPanel {
     }
 }
 
+extension NSPanel {
+    /// On every Space, for controls that follow a recording or stay pinned.
+    static let everySpace: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    static let activeSpace: NSWindow.CollectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+
+    /// The transparent, borderless setup shared by the floating panels.
+    func configureOverlay(title: String, level: NSWindow.Level = .floating,
+                          behavior: NSWindow.CollectionBehavior = NSPanel.activeSpace, shadow: Bool = false) {
+        self.title = title
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = shadow
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        self.level = level
+        collectionBehavior = behavior
+    }
+}
+
+extension CapturePanel {
+    /// A borderless panel that never activates the app, set up as an overlay.
+    static func overlay(_ frame: CGRect, title: String, level: NSWindow.Level = .floating,
+                        behavior: NSWindow.CollectionBehavior = NSPanel.activeSpace, shadow: Bool = false) -> CapturePanel {
+        let panel = CapturePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+                                 backing: .buffered, defer: false)
+        panel.configureOverlay(title: title, level: level, behavior: behavior, shadow: shadow)
+        return panel
+    }
+}
+
 @MainActor
 final class Selection {
     private var panels: [CapturePanel] = []

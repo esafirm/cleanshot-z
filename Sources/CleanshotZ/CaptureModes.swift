@@ -200,13 +200,8 @@ final class ScrollingCapture {
                                 width: area.width, height: area.height)
         // Click-through dimming with a cutout, so scrolling reaches the app underneath.
         let frame = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        frame.isOpaque = false
-        frame.backgroundColor = .clear
-        frame.hasShadow = false
+        frame.configureOverlay(title: "Scrolling Capture Area", behavior: NSPanel.everySpace)
         frame.ignoresMouseEvents = true
-        frame.level = .floating
-        frame.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        frame.title = "Scrolling Capture Area"
         frame.contentView = ScrollFrameView(cutout: area)
         frame.setFrame(screen.frame, display: false)
         frame.orderFrontRegardless()
@@ -215,15 +210,8 @@ final class ScrollingCapture {
         model.onDone = { [weak self] in self?.finish(cancelled: false) }
         model.onCancel = { [weak self] in self?.finish(cancelled: true) }
         let size = CGSize(width: 420, height: 110)
-        let controls = CapturePanel(contentRect: CGRect(origin: .zero, size: size),
-                                    styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
-        controls.isOpaque = false
-        controls.backgroundColor = .clear
-        controls.hasShadow = false
-        controls.level = .floating
-        controls.hidesOnDeactivate = false
-        controls.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        controls.title = "Scrolling Capture"
+        let controls = CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Scrolling Capture",
+                                            behavior: NSPanel.everySpace)
         let content = FirstMouseHostingView(rootView: ScrollingControlsView(model: model))
         content.sizingOptions = []
         controls.contentView = content

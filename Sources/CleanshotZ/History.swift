@@ -373,14 +373,7 @@ final class HistoryOverlay {
     init(history: CaptureHistory, on screen: NSScreen?) {
         model = HistoryModel(history: history)
         let frame = (screen ?? NSScreen.main)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        panel = CapturePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Capture History"
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.level = .modalPanel
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        panel = CapturePanel.overlay(frame, title: "Capture History", level: .modalPanel)
         panel.contentView = NSHostingView(rootView: HistoryView(model: model))
         panel.setFrame(frame, display: false)
         panel.onKey = { [weak self] event in self?.key(event) ?? false }

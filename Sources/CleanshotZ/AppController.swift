@@ -504,9 +504,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         if recordingControls != nil { return }
         let size = CGSize(width: 300, height: 84)
-        let panel = makePanel(size: size)
-        panel.title = "Recording Controls"
-        panel.hasShadow = false
+        let panel = CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Recording Controls")
         let content = FirstMouseHostingView(rootView: RecordingControlsView(app: self))
         content.sizingOptions = []
         panel.contentView = content
@@ -656,7 +654,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                     try await ScreenCapture.capture(result.source)
                 }
                 if result.copy {
-                    do { try copyToClipboard(capture.data, type: capture.pasteboardType) }
+                    do { try capture.copyToPasteboard() }
                     catch {
                         show(.screenshot(capture), on: result.screen)
                         throw error
@@ -748,11 +746,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         confirmModel.onWholeScreen = { [weak selection] in selection?.confirmWholeScreen() }
 
         let size = RecordingOptionsView.size
-        let panel = confirmPanel ?? makePanel(size: size)
+        let panel = confirmPanel ?? CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Recording Options",
+                                                          level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1))
         if confirmPanel == nil {
-            panel.title = "Recording Options"
-            panel.hasShadow = false
-            panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
             let content = FirstMouseHostingView(rootView: RecordingOptionsView(app: self, model: confirmModel))
             content.sizingOptions = []
             panel.contentView = content
@@ -826,11 +822,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         toastTask?.cancel()
         toast?.orderOut(nil)
         let size = CGSize(width: 420, height: 100)
-        let panel = makePanel(size: size)
-        panel.title = "Notice"
-        panel.hasShadow = false
+        let panel = CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Notice", level: .screenSaver)
         panel.ignoresMouseEvents = true
-        panel.level = .screenSaver
         let content = NSHostingView(rootView: ToastView(symbol: symbol, title: title, detail: detail))
         content.sizingOptions = []
         panel.contentView = content
@@ -852,16 +845,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             requestedPermission = true
             return CGRequestScreenCaptureAccess()
         }
-        let alert = NSAlert()
-        alert.messageText = "Allow screen capture"
-        alert.informativeText = "Enable \(appName) in Screen & System Audio Recording. If it’s already enabled after an update, turn it off and on again, then reopen the app."
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Later")
-        NSApp.activate()
-        if alert.runModal() == .alertFirstButtonReturn,
-           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
+        offerPrivacySettings("Allow screen capture",
+                             "Enable \(appName) in Screen & System Audio Recording. If it’s already enabled after an update, turn it off and on again, then reopen the app.",
+                             pane: "Privacy_ScreenCapture", dismiss: "Later")
         return false
     }
 
@@ -874,8 +860,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         captureInProgress = true
         Task {
             var options = options
-            if options.microphone, !(await microphoneAllowed()) { options.microphone = false }
-            if camera, await cameraAllowed() { showCamera(in: recordingArea(source, screen: screen)) }
+            if options.microphone, !(await deviceAllowed(.audio)) { options.microphone = false }
+            if camera, await deviceAllowed(.video) { showCamera(in: recordingArea(source, screen: screen)) }
             let proceed = await countdown(recordingCountdown, on: screen)
             captureInProgress = false
             guard proceed, recording == nil else {
@@ -934,10 +920,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard seconds > 0 else { return true }
         let model = CountdownModel(total: seconds)
         let size = CGSize(width: 240, height: 260)
-        let panel = makePanel(size: size)
-        panel.title = "Countdown"
-        panel.hasShadow = false
-        panel.level = .screenSaver
+        let panel = CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Countdown", level: .screenSaver)
         let content = FirstMouseHostingView(rootView: CountdownView(model: model))
         content.sizingOptions = []
         panel.contentView = content
@@ -1001,43 +984,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         self.cameraBubble = nil
     }
 
-    private func cameraAllowed() async -> Bool {
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
+    /// Asks for camera or microphone access the first time. If access was denied earlier, offers
+    /// System Settings and records without that device.
+    private func deviceAllowed(_ media: AVMediaType) async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: media) {
         case .authorized: return true
-        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .video)
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: media)
         default:
-            let alert = NSAlert()
-            alert.messageText = "Camera access is off"
-            alert.informativeText = "This recording continues without the camera. To show yourself, allow \(appName) under Privacy & Security → Camera."
-            alert.addButton(withTitle: "Open System Settings")
-            alert.addButton(withTitle: "Continue")
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn,
-               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
-                NSWorkspace.shared.open(url)
-            }
+            let camera = media == .video
+            let device = camera ? "camera" : "microphone"
+            offerPrivacySettings(
+                "\(device.capitalized) access is off",
+                "This recording continues without the \(device). To \(camera ? "show yourself" : "record your voice"), allow \(appName) under Privacy & Security → \(device.capitalized).",
+                pane: camera ? "Privacy_Camera" : "Privacy_Microphone", dismiss: "Continue")
             return false
         }
     }
 
-    /// Asks for microphone access the first time. If access was denied earlier, offers System Settings
-    /// and records without the microphone.
-    private func microphoneAllowed() async -> Bool {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: return true
-        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
-        default:
-            let alert = NSAlert()
-            alert.messageText = "Microphone access is off"
-            alert.informativeText = "This recording continues without the microphone. To record your voice, allow \(appName) under Privacy & Security → Microphone."
-            alert.addButton(withTitle: "Open System Settings")
-            alert.addButton(withTitle: "Continue")
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn,
-               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                NSWorkspace.shared.open(url)
-            }
-            return false
+    /// Explains that a privacy permission is off and offers to open its pane in System Settings.
+    private func offerPrivacySettings(_ title: String, _ message: String, pane: String, dismiss: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: dismiss)
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -1054,10 +1028,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         // Wide enough for every mode.
         let width: CGFloat = 1040
         let height: CGFloat = 130
-        let panel = makePanel(size: CGSize(width: width, height: height))
-        panel.title = "Capture Picker"
-        // The SwiftUI panels draw their own shadows, which follow layout changes.
-        panel.hasShadow = false
+        // The SwiftUI views draw their own shadows, which follow layout changes, so no panel draws one.
+        let panel = CapturePanel.overlay(CGRect(x: 0, y: 0, width: width, height: height), title: "Capture Picker")
         let content = FirstMouseHostingView(rootView: PickerView(app: self))
         content.sizingOptions = []
         panel.contentView = content
@@ -1095,19 +1067,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if animated { panel?.fadeOut() } else { panel?.orderOut(nil) }
     }
 
-    private func makePanel(size: CGSize) -> CapturePanel {
-        let panel = CapturePanel(contentRect: CGRect(origin: .zero, size: size),
-                                 styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
-                                 backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.hidesOnDeactivate = false
-        panel.level = .floating
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
-        return panel
-    }
-
     /// Adds a capture to Quick Preview. New captures also go to history and run the after-capture actions.
     private func show(_ item: PreviewItem, on screen: NSScreen?, record: Bool = true) {
         if record, historyRetention >= 0 { history.add(item) }
@@ -1137,20 +1096,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         do {
             switch item {
             case let .screenshot(result):
-                if actions.contains(.copy) {
-                    if let url = result.fileURL {
-                        let pasteboard = NSPasteboard.general
-                        pasteboard.clearContents()
-                        pasteboard.writeObjects([url as NSURL])
-                        pasteboard.setData(result.data, forType: result.pasteboardType)
-                    } else {
-                        try copyToClipboard(result.data, type: result.pasteboardType)
-                    }
-                }
-                if actions.contains(.save), result.fileURL == nil {
-                    let url = outputFolder.appendingPathComponent(result.filename)
-                    if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
-                }
+                if actions.contains(.copy) { try result.copyToPasteboard() }
+                if actions.contains(.save), result.fileURL == nil { try result.save(in: outputFolder) }
                 if actions.contains(.pin), result.type != .gif { pin(result, on: screen) }
             case let .recording(video):
                 if actions.contains(.copy) {
@@ -1184,14 +1131,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     private func showPreview(on screen: NSScreen?) {
         let size = previewSize
-        let panel = preview ?? makePanel(size: size)
+        let panel = preview ?? CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Quick Preview")
         if preview == nil {
             let content = FirstMouseHostingView(rootView: PreviewView(app: self))
             // An image's intrinsic size can resize the panel past the screen edge.
             content.sizingOptions = []
             panel.contentView = content
-            panel.title = "Quick Preview"
-            panel.hasShadow = false
             panel.onKey = { [weak self] in self?.previewKey($0) ?? false }
             preview = panel
         }
@@ -1269,19 +1214,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         do {
             switch (action, currentItem) {
-            case let (.copy, .screenshot(result)) where result.fileURL != nil:
-                // A file and its image data, so it pastes into Finder, chats and image editors alike.
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.writeObjects([result.fileURL! as NSURL])
-                pasteboard.setData(result.data, forType: result.pasteboardType)
             case let (.save, .screenshot(result)) where result.fileURL != nil:
                 NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
                 return
-            case let (.copy, .screenshot(result)): try copyToClipboard(result.data, type: result.pasteboardType)
-            case let (.save, .screenshot(result)):
-                let url = outputFolder.appendingPathComponent(result.filename)
-                try result.data.write(to: url, options: .withoutOverwriting)
+            case let (.copy, .screenshot(result)): try result.copyToPasteboard()
+            case let (.save, .screenshot(result)): try result.save(in: outputFolder)
             case let (.copy, .recording(video)): recordingPlayer.play(video); return
             case let (.save, .recording(video)): NSWorkspace.shared.activateFileViewerSelecting([video.url]); return
             default: return
@@ -1410,14 +1347,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func showCurrentInFinder() {
         switch currentItem {
         case let .screenshot(result) where result.fileURL == nil:
-            let url = outputFolder.appendingPathComponent(result.filename)
             do {
-                if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
+                NSWorkspace.shared.activateFileViewerSelecting([try result.save(in: outputFolder)])
             } catch {
                 showError("Couldn’t save the screenshot", error.localizedDescription)
                 return
             }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
             removeCurrentPreview()
         case let .screenshot(result): NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
         case let .recording(video): NSWorkspace.shared.activateFileViewerSelecting([video.url])
@@ -1446,16 +1381,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let pin = PinWindow(result: result, on: screen)
         pin.onCopy = { [weak self] result in
             do {
-                try self?.copyToClipboard(result.data, type: result.pasteboardType)
+                try result.copyToPasteboard()
             } catch {
                 self?.showError("Couldn’t copy the screenshot", error.localizedDescription)
             }
         }
         pin.onSave = { [weak self] result in
             guard let self else { return }
-            let url = outputFolder.appendingPathComponent(result.filename)
             do {
-                if !FileManager.default.fileExists(atPath: url.path) { try result.data.write(to: url) }
+                let url = try result.save(in: outputFolder)
                 showToast(symbol: "checkmark.circle.fill", title: "Saved", detail: url.lastPathComponent)
             } catch {
                 showError("Couldn’t save the screenshot", error.localizedDescription)
@@ -1585,12 +1519,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard items.indices.contains(next) else { return }
         itemIndex = next
         resizePreview()
-    }
-
-    private func copyToClipboard(_ data: Data, type: NSPasteboard.PasteboardType) throws {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        guard pasteboard.setData(data, forType: type) else { throw CaptureError.clipboard }
     }
 
     func showSettings(page: String) {
