@@ -400,6 +400,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return true
     }
 
+    /// Runs `cleanshotz://` links, such as `cleanshotz://capture-area`. Opening one also starts the app if it's closed.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // On a cold start this can arrive before launch finishes, so wait until the shortcuts and menu are set up.
+        DispatchQueue.main.async { [weak self] in
+            for url in urls {
+                guard let action = Action(url: url) else {
+                    NSLog("Cleanshot Z ignored an unknown link: \(url.absoluteString)")
+                    continue
+                }
+                self?.perform(action)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        CrashRelaunch.stop()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if let recording {
             quitAfterRecording = true

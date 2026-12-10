@@ -13,7 +13,7 @@ Use macOS 15 or later and Xcode 16 or later. Build and launch the app from the r
 open ".build/Cleanshot Z.app"
 ```
 
-Click the viewfinder in the menu bar to start. On first capture, enable Cleanshot Z under **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if macOS asks.
+Click the viewfinder in the menu bar to start. The app starts at login by default. Turn this off under **Settings → General → Start at login**. On first capture, enable Cleanshot Z under **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if macOS asks.
 
 ## Shortcuts
 
@@ -50,6 +50,25 @@ Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Qui
 - Pinned screenshots float above other windows. Drag to move, scroll to zoom, double-click to annotate and right-click for opacity.
 - Annotate has arrows, shapes, lines, a pen, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. The video editor trims recordings, exports MP4 or GIF and compresses them.
 - Capture History keeps a copy of every capture. Recordings saved on another drive are linked instead of copied, so restoring one needs the original file. Open it from the menu bar, filter by type (Tab cycles the filters), and press Return to restore a capture to Quick Preview or Delete to remove it. Captures are kept for 30 days by default. Change that or turn history off in **Settings → General**.
+
+## Links and startup
+
+Open a `cleanshotz://` link to run a capture from Raycast, Alfred, Shortcuts or a script. The link starts Cleanshot Z if it isn't running. For example, `open cleanshotz://capture-area`.
+
+| Link | Action |
+| --- | --- |
+| `cleanshotz://capture-area` | Capture area |
+| `cleanshotz://capture-fullscreen` | Capture full screen |
+| `cleanshotz://capture-window` | Capture window |
+| `cleanshotz://capture-previous-area` | Capture previous area |
+| `cleanshotz://all-in-one` | Open the All-In-One capture bar |
+| `cleanshotz://record-screen` | Record screen, or stop recording |
+| `cleanshotz://scrolling-capture` | Scrolling Capture |
+| `cleanshotz://capture-text` | Capture Text (OCR) |
+| `cleanshotz://show-quick-preview` | Show Quick Preview |
+| `cleanshotz://open-history` | Capture History |
+
+Cleanshot Z starts at login by default. If it crashes or is force quit, it opens again, unless that happens in its first 10 seconds. Quitting from the menu bar keeps it closed.
 
 ## Development
 

@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -542,6 +543,7 @@ struct SettingsView: View {
 
     private var general: some View {
         Form {
+            StartAtLoginSection()
             Section {
                 LabeledContent("Export location") {
                     Label { Text(app.outputFolder.lastPathComponent).foregroundStyle(.secondary) } icon: {
@@ -1335,6 +1337,50 @@ struct CompressionControl: View {
         }
         .padding(16)
         .frame(width: 300)
+    }
+}
+
+/// Registers the app as a login item. macOS owns the state, so the toggle reads it back instead of keeping its own.
+private struct StartAtLoginSection: View {
+    @State private var status = SMAppService.mainApp.status
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            Toggle("Start at login", isOn: Binding(
+                get: { status == .enabled || status == .requiresApproval },
+                set: setEnabled
+            ))
+            if status == .requiresApproval {
+                LabeledContent("Allow Cleanshot Z in Login Items to finish turning this on.") {
+                    Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                }
+                .foregroundStyle(.secondary)
+            }
+            if let error {
+                Text(error).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Startup")
+        }
+        .onAppear { status = SMAppService.mainApp.status }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            status = SMAppService.mainApp.status
+        }
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            error = nil
+        } catch {
+            self.error = "Couldn’t change the login item: \(error.localizedDescription)"
+        }
+        status = SMAppService.mainApp.status
     }
 }
 

@@ -29,6 +29,29 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// Name in `cleanshotz://<name>` links, following CleanShot X's URL scheme. Quick Preview actions have none.
+    var urlName: String? {
+        switch self {
+        case .area: "capture-area"
+        case .fullscreen: "capture-fullscreen"
+        case .window: "capture-window"
+        case .picker: "all-in-one"
+        case .record: "record-screen"
+        case .previousArea: "capture-previous-area"
+        case .ocr: "capture-text"
+        case .scrolling: "scrolling-capture"
+        case .showPreview: "show-quick-preview"
+        case .history: "open-history"
+        case .copy, .save, .annotate, .dismiss: nil
+        }
+    }
+
+    init?(url: URL) {
+        guard url.scheme?.lowercased() == "cleanshotz", let name = url.host()?.lowercased(),
+              let action = Self.allCases.first(where: { $0.urlName == name }) else { return nil }
+        self = action
+    }
+
     var symbol: String {
         switch self {
         case .area: "viewfinder"

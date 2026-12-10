@@ -20,4 +20,19 @@ final class ShortcutTests: XCTestCase {
         let optionCommand4 = Shortcut(key: 21, modifiers: UInt32(cmdKey | optionKey), label: "4")
         XCTAssertEqual(SystemScreenshotShortcuts.conflicts(with: [.area: optionCommand4], in: entries), [.area])
     }
+
+    func testLinksMapToGlobalActions() {
+        XCTAssertEqual(Action(url: URL(string: "cleanshotz://capture-area")!), .area)
+        XCTAssertEqual(Action(url: URL(string: "CleanshotZ://Record-Screen")!), .record)
+        XCTAssertEqual(Action(url: URL(string: "cleanshotz://all-in-one?x=1")!), .picker)
+        for action in Action.globalActions {
+            XCTAssertEqual(action.urlName.flatMap { Action(url: URL(string: "cleanshotz://\($0)")!) }, action)
+        }
+    }
+
+    func testLinksRejectOtherSchemesAndPreviewActions() {
+        XCTAssertNil(Action(url: URL(string: "cleanshot://capture-area")!))
+        XCTAssertNil(Action(url: URL(string: "cleanshotz://copy")!))
+        XCTAssertNil(Action(url: URL(string: "cleanshotz://nope")!))
+    }
 }
