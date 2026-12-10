@@ -51,6 +51,13 @@ Our equivalent: `PreviewView`.
 - Right-click menu: Open Annotation Tool…, Pin to the Screen, Rotate Left | Upload, Quick Look | Show in Finder, Open With ›, Open in Mail… | Temporarily Hide, Close.
 - Shortcuts while focused: ⌘C copy, ⌘S save, ⌘W close, ⌘E annotate. Hold ⌥ while copying to keep it open. Two-finger swipe to dismiss, slide down to hide temporarily. Several captures stack, newest marked.
 
+### Annotation style — `img/markup.png`
+Our equivalent: `AnnotateView` drawing.
+
+- Bold, saturated strokes (pink-red here) with rounded caps. Arrows taper from a thin tail to a wide, sharp head.
+- Text annotations are heavy sans-serif in the stroke color, no box behind them.
+- A straight line through text works as a strike-through.
+
 ### Annotate color picker — `img/color-picker.png`
 - Left column: 10 preset swatches (black, red, orange, yellow, green, teal, blue, purple, pink, white) next to a column of dashed empty slots for saved colors. Color wheel and back button at the bottom.
 - Right: saturation/brightness square, hue slider, alpha slider over a checkerboard, current color circle, hex field with eyedropper, R G B Alpha fields, and a blue `+ Add to My Colors` button.

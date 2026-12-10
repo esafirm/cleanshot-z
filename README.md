@@ -48,8 +48,8 @@ Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Qui
 - New captures appear in the Quick Access overlay. Hover for Copy and Save, pin (top left), close (top right), annotate (bottom left) and Quick Look (bottom right). Right-click for Pin to the Screen, Rotate Left, Show in Finder, Open With and Open in Mail. Drag a capture into another app to share it.
 - **Settings → General → After Capture** chooses what happens after each screenshot or recording: show the overlay, copy, save, annotate, pin or open the video editor. **Settings → Quick Access** sets the overlay's side and an auto-close delay.
 - Pinned screenshots float above other windows. Drag to move, scroll to zoom, double-click to annotate and right-click for opacity.
-- Annotate has arrows, shapes, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. The video editor trims recordings, exports MP4 or GIF and compresses them.
-- Capture History keeps a copy of every capture. Open it from the menu bar, filter by type, and press Return to restore a capture to Quick Preview or Delete to remove it. Set how long captures are kept in **Settings → General**.
+- Annotate has arrows, shapes, lines, a pen, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. The video editor trims recordings, exports MP4 or GIF and compresses them.
+- Capture History keeps a copy of every capture. Open it from the menu bar, filter by type (Tab cycles the filters), and press Return to restore a capture to Quick Preview or Delete to remove it. Captures are kept for 30 days by default. Change that or turn history off in **Settings → General**.
 
 ## Development
 
