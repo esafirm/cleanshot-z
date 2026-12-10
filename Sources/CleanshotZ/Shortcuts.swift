@@ -31,19 +31,19 @@ enum Action: String, CaseIterable, Codable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .area: "selection.pin.in.out"
+        case .area: "viewfinder"
         case .fullscreen: "display"
         case .window: "macwindow"
         case .picker: "rectangle.grid.1x2"
-        case .record: "record.circle"
+        case .record: "video"
         case .showPreview: "rectangle.on.rectangle"
         case .copy: "document.on.document"
         case .save: "arrow.down.to.line"
         case .annotate: "pencil.tip.crop.circle"
         case .dismiss: "xmark"
         case .previousArea: "arrow.counterclockwise.square"
-        case .ocr: "text.viewfinder"
-        case .scrolling: "arrow.down.to.line"
+        case .ocr: "textformat"
+        case .scrolling: "arrow.down"
         case .history: "clock.arrow.circlepath"
         }
     }

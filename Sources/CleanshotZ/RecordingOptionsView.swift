@@ -12,7 +12,6 @@ final class ConfirmModel: ObservableObject {
     var onSubmit: (Bool) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
     var onWholeScreen: () -> Void = {}
-    var onCancel: () -> Void = {}
 }
 
 /// CleanShot's recording options: a settings grid (size, then audio, camera and pointer toggles)
@@ -191,15 +190,3 @@ struct RecordingOptionsView: View {
     }
 }
 
-/// Lighter fill on hover, dimmed when pressed, faded when disabled.
-private struct CellStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(.white.opacity(hovering && isEnabled ? 0.07 : 0))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
-            .onHover { hovering = $0 }
-    }
-}

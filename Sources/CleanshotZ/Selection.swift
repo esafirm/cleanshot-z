@@ -1,3 +1,4 @@
+import Carbon
 import AppKit
 import ScreenCaptureKit
 
@@ -154,12 +155,12 @@ final class Selection {
 
     private func key(_ event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
-        case 53:
+        case kVK_Escape:
             complete(nil)
-        case 36, 76:
+        case kVK_Return, kVK_ANSI_KeypadEnter:
             guard confirmed != nil else { return false }
             submit(alternate: event.modifierFlags.contains(.option))
-        case 49:
+        case kVK_Space:
             guard !event.isARepeat else { return true }
             withdraw()
             if let activeDrag = views.first(where: { $0.isDragging }) {
@@ -167,12 +168,12 @@ final class Selection {
             } else if options.purpose != .ocr && options.purpose != .scrolling {
                 setMode(mode == .area ? .window : .area)
             }
-        case 123, 124, 125, 126:
+        case kVK_LeftArrow, kVK_RightArrow, kVK_DownArrow, kVK_UpArrow:
             let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
             let delta: CGVector = switch Int(event.keyCode) {
-            case 123: CGVector(dx: -step, dy: 0)
-            case 124: CGVector(dx: step, dy: 0)
-            case 125: CGVector(dx: 0, dy: -step)
+            case kVK_LeftArrow: CGVector(dx: -step, dy: 0)
+            case kVK_RightArrow: CGVector(dx: step, dy: 0)
+            case kVK_DownArrow: CGVector(dx: 0, dy: -step)
             default: CGVector(dx: 0, dy: step)
             }
             if let confirmed, confirmed.area != nil, let view = views.first(where: { $0.screen == confirmed.screen }) {
@@ -439,7 +440,7 @@ final class SelectionView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
-        guard event.keyCode == 49, initialMove != nil else {
+        guard Int(event.keyCode) == kVK_Space, initialMove != nil else {
             super.keyUp(with: event)
             return
         }

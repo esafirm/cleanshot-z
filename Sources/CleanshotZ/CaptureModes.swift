@@ -1,3 +1,4 @@
+import Carbon
 import AppKit
 import ScreenCaptureKit
 import SwiftUI
@@ -223,13 +224,13 @@ final class ScrollingCapture {
         controls.hidesOnDeactivate = false
         controls.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         controls.title = "Scrolling Capture"
-        let content = ClickThroughHostingView(rootView: ScrollingControlsView(model: model))
+        let content = FirstMouseHostingView(rootView: ScrollingControlsView(model: model))
         content.sizingOptions = []
         controls.contentView = content
         controls.onKey = { [weak self] event in
             switch Int(event.keyCode) {
-            case 53: self?.finish(cancelled: true)
-            case 36, 76: self?.finish(cancelled: false)
+            case kVK_Escape: self?.finish(cancelled: true)
+            case kVK_Return, kVK_ANSI_KeypadEnter: self?.finish(cancelled: false)
             default: return false
             }
             return true

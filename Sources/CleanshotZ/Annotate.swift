@@ -1,3 +1,4 @@
+import Carbon
 import AppKit
 import Combine
 import CoreImage
@@ -1034,17 +1035,17 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control])
-        if isCropping, event.keyCode == 36 || event.keyCode == 76 {
+        if isCropping, Int(event.keyCode) == kVK_Return || Int(event.keyCode) == kVK_ANSI_KeypadEnter {
             document.finishCrop()
             return
         }
-        if isCropping, event.keyCode == 53 {
+        if isCropping, Int(event.keyCode) == kVK_Escape {
             document.cancelCrop()
             return
         }
-        switch event.keyCode {
-        case 51, 117: document.deleteSelection()
-        case 53: document.selection = nil
+        switch Int(event.keyCode) {
+        case kVK_Delete, kVK_ForwardDelete: document.deleteSelection()
+        case kVK_Escape: document.selection = nil
         default:
             guard modifiers.isEmpty, let key = event.charactersIgnoringModifiers?.lowercased().first,
                   let tool = AnnotationTool.allCases.first(where: { $0.key == key }) else {
@@ -1116,7 +1117,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
     private func finish(_ outcome: Outcome) {
         document.applyCrop()
         guard let export = document.export() else {
-            fail("The image could not be encoded as PNG.")
+            fail("The image could not be encoded.")
             return
         }
         do {

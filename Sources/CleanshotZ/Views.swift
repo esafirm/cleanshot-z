@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+/// Takes the first click even when the app isn't active, so HUD buttons work in one click.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -299,7 +300,7 @@ struct RecordingControlsView: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(RecordingSegmentStyle())
+        .buttonStyle(CellStyle())
         .accessibilityLabel(title)
         .help(title)
     }
@@ -321,7 +322,8 @@ struct RecordingControlsView: View {
     }
 }
 
-private struct RecordingSegmentStyle: ButtonStyle {
+/// Lighter fill on hover, dimmed when pressed, faded when disabled.
+struct CellStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
@@ -460,10 +462,6 @@ struct SettingsView: View {
     private var page: SettingsPage {
         get { SettingsPage(rawValue: app.settingsPage) ?? .general }
         nonmutating set { app.settingsPage = newValue.rawValue }
-    }
-
-    init(app: AppController) {
-        self.app = app
     }
 
     var body: some View {
@@ -648,7 +646,7 @@ struct SettingsView: View {
             } header: {
                 Text("Audio")
             } footer: {
-                Text("You can also switch these in the capture picker before each recording.")
+                Text("You can also switch these in the recording options before each recording.")
                     .foregroundStyle(.secondary)
             }
             Section {
@@ -680,7 +678,7 @@ struct SettingsView: View {
                     Text(verbatim: "\(Int((app.compressionReduction * 100).rounded()))%")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                    Slider(value: app.snappedReduction, in: 0.1...0.9)
+                    Slider(value: $app.compressionReduction.fivePercentSteps, in: 0.1...0.9)
                         .frame(width: 160)
                         .labelsHidden()
                 }
@@ -1111,10 +1109,6 @@ struct CompressionControl: View {
         .popover(isPresented: $showsOptions, arrowEdge: .top) { options }
     }
 
-    private var snapped: Binding<Double> {
-        Binding(get: { reduction }, set: { reduction = ($0 * 20).rounded() / 20 })
-    }
-
     private var options: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle(isOn: $enabled) {
@@ -1123,7 +1117,7 @@ struct CompressionControl: View {
             .toggleStyle(.switch)
             Group {
                 HStack {
-                    Picker("Preset", selection: snapped) {
+                    Picker("Preset", selection: $reduction.fivePercentSteps) {
                         ForEach(presets, id: \.1) { Text($0.0).tag($0.1) }
                         if !presets.contains(where: { $0.1 == reduction }) {
                             Text("Custom").tag(reduction)
@@ -1136,7 +1130,7 @@ struct CompressionControl: View {
                         .foregroundStyle(Color.accentColor)
                         .frame(width: 48, alignment: .trailing)
                 }
-                Slider(value: snapped, in: 0.1...0.9) {
+                Slider(value: $reduction.fivePercentSteps, in: 0.1...0.9) {
                     Text("Reduce size by")
                 } minimumValueLabel: {
                     Text("10%").font(.caption2)

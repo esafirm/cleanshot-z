@@ -1,3 +1,4 @@
+import Carbon
 import AppKit
 import ImageIO
 import SwiftUI
@@ -372,13 +373,13 @@ final class HistoryOverlay {
 
     private func key(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-        switch event.keyCode {
-        case 53: model.onClose?()
-        case 123: model.move(by: -1)
-        case 124: model.move(by: 1)
-        case 36, 76: model.restore()
-        case 51, 117: model.deleteSelected()
-        case 48: model.cycleFilter()
+        switch Int(event.keyCode) {
+        case kVK_Escape: model.onClose?()
+        case kVK_LeftArrow: model.move(by: -1)
+        case kVK_RightArrow: model.move(by: 1)
+        case kVK_Return, kVK_ANSI_KeypadEnter: model.restore()
+        case kVK_Delete, kVK_ForwardDelete: model.deleteSelected()
+        case kVK_Tab: model.cycleFilter()
         default: return false
         }
         return true

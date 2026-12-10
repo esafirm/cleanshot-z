@@ -34,7 +34,7 @@ final class CompressionTests: XCTestCase {
         let source = folder.appendingPathComponent("in.mp4"), output = folder.appendingPathComponent("out.mp4")
         try await writeNoiseVideo(to: source)
 
-        try await Compressor.compressVideo(from: source, to: output, reduction: 0.6)
+        try await Compressor.exportVideo(from: source, to: output, options: Compressor.VideoOptions(reduction: 0.6))
 
         let before = try XCTUnwrap(source.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         let after = try XCTUnwrap(output.resourceValues(forKeys: [.fileSizeKey]).fileSize)

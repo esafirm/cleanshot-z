@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Shrinks captures toward a target size. `reduction` is the share of the original size to remove, 0.1 to 0.9.
@@ -89,10 +90,6 @@ enum Compressor {
 
     /// Re-encodes as H.264 MP4 at a bitrate aimed at the target size. Audio tracks (system and microphone)
     /// are mixed into one AAC track. Very low bitrates also lower the resolution so the picture stays readable.
-    static func compressVideo(from source: URL, to destination: URL, reduction: Double) async throws {
-        try await exportVideo(from: source, to: destination, options: VideoOptions(reduction: reduction))
-    }
-
     static func exportVideo(from source: URL, to destination: URL, options: VideoOptions) async throws {
         let reduction = options.reduction
         let asset = AVURLAsset(url: source)
@@ -199,5 +196,12 @@ enum Compressor {
                 }
             }
         }
+    }
+}
+
+extension Binding where Value == Double {
+    /// Snaps slider input to 5% steps without drawing a tick for each one.
+    var fivePercentSteps: Binding<Double> {
+        Binding(get: { wrappedValue }, set: { wrappedValue = ($0 * 20).rounded() / 20 })
     }
 }

@@ -1,74 +1,12 @@
 import AppKit
-import ImageIO
-import UniformTypeIdentifiers
-
-// MARK: - Capture helpers
-
-extension CaptureResult {
-    /// The capture's file, writing it to a temporary folder first when it isn't on disk yet.
-    /// Other apps, Mail and Quick Look need a file.
-    func temporaryFile() throws -> URL {
-        if let fileURL { return fileURL }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Captures", isDirectory: true)
-            .appendingPathComponent(id.uuidString, isDirectory: true)
-        let url = folder.appendingPathComponent(filename)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) { try data.write(to: url) }
-        return url
-    }
-
-    /// The capture turned a quarter turn counterclockwise, in the same format and with the same name.
-    func rotatedLeft() throws -> CaptureResult {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let pixels = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw CaptureError.emptyImage }
-        let width = pixels.width, height = pixels.height
-        let space = pixels.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(data: nil, width: height, height: width, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw CaptureError.emptyImage
-        }
-        context.translateBy(x: CGFloat(height), y: 0)
-        context.rotate(by: .pi / 2)
-        context.draw(pixels, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let rotated = context.makeImage() else { throw CaptureError.emptyImage }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else {
-            throw CaptureError.emptyImage
-        }
-        let options = type == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary : nil
-        CGImageDestinationAddImage(destination, rotated, options)
-        guard CGImageDestinationFinalize(destination) else { throw CaptureError.emptyImage }
-        return try CaptureResult(data: output as Data, type: type, filename: filename)
-    }
-}
-
-/// Apps that can open a file type, the default app first.
-enum OpenWith {
-    static func apps(for type: UTType) -> [URL] {
-        let all = NSWorkspace.shared.urlsForApplications(toOpen: type)
-        guard let preferred = NSWorkspace.shared.urlForApplication(toOpen: type) else { return all }
-        return [preferred] + all.filter { $0.standardizedFileURL != preferred.standardizedFileURL }
-    }
-
-    static func name(_ app: URL) -> String {
-        FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
-    }
-
-    static func icon(_ app: URL) -> NSImage {
-        let icon = NSWorkspace.shared.icon(forFile: app.path)
-        icon.size = CGSize(width: 16, height: 16)
-        return icon
-    }
-}
-
-// MARK: - Pin to the screen
+import Carbon
 
 /// A screenshot floating above other windows: drag to move, scroll to zoom, right-click for
 /// opacity, copy, save and close.
 @MainActor
 final class PinWindow: NSObject, NSWindowDelegate {
     let result: CaptureResult
-    private let panel: PinPanel
+    private let panel: CapturePanel
     private let content: PinContentView
     private let naturalSize: CGSize
     private(set) var scale: CGFloat = 1
@@ -78,7 +16,6 @@ final class PinWindow: NSObject, NSWindowDelegate {
     var onClose: ((PinWindow) -> Void)?
 
     var windowID: CGWindowID { CGWindowID(panel.windowNumber) }
-    var opacity: CGFloat { panel.alphaValue }
 
     init(result: CaptureResult, on screen: NSScreen?) {
         self.result = result
@@ -90,7 +27,7 @@ final class PinWindow: NSObject, NSWindowDelegate {
             size = CGSize(width: (size.width * fit).rounded(), height: (size.height * fit).rounded())
         }
         naturalSize = size
-        panel = PinPanel(contentRect: CGRect(origin: .zero, size: size),
+        panel = CapturePanel(contentRect: CGRect(origin: .zero, size: size),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         content = PinContentView(image: result.image)
         super.init()
@@ -152,7 +89,7 @@ final class PinWindow: NSObject, NSWindowDelegate {
         case ("-", .command): zoom(to: scale / 1.25)
         case ("0", .command): zoom(to: 1)
         default:
-            guard event.keyCode == 53 else { return false }
+            guard Int(event.keyCode) == kVK_Escape else { return false }
             close()
         }
         return true
@@ -204,19 +141,6 @@ private final class ClosureMenuItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError() }
 
     @objc private func run() { handler() }
-}
-
-private final class PinPanel: NSPanel {
-    var onKey: ((NSEvent) -> Bool)?
-    override var canBecomeKey: Bool { true }
-
-    override func keyDown(with event: NSEvent) {
-        if onKey?(event) != true { super.keyDown(with: event) }
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        onKey?(event) == true || super.performKeyEquivalent(with: event)
-    }
 }
 
 /// Draws the pinned image with a hairline border, a close button on hover and a zoom readout.

@@ -4,13 +4,6 @@ import XCTest
 @testable import CleanshotZ
 
 final class CaptureTests: XCTestCase {
-    func testSelectionClampsReverseDragToDisplay() {
-        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let rect = selectionRect(from: CGPoint(x: 70.1, y: 40.1),
-                                 to: CGPoint(x: -5, y: 15.3), in: bounds)
-        XCTAssertEqual(rect, CGRect(x: 0, y: 15, width: 71, height: 26))
-    }
-
     func testCaptureProducesFullResolutionPNG() throws {
         let context = try XCTUnwrap(CGContext(data: nil, width: 24, height: 16, bitsPerComponent: 8,
                                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

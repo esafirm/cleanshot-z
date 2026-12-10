@@ -9,7 +9,7 @@ enum CaptureError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noDisplay: "The display is no longer available."
-        case .emptyImage: "The screenshot could not be encoded as PNG."
+        case .emptyImage: "The image could not be read or encoded."
         case .clipboard: "The screenshot could not be copied."
         case .emptyRecording: "The recording ended before a video could be saved."
         }
@@ -18,7 +18,7 @@ enum CaptureError: LocalizedError {
 
 struct CaptureResult: Identifiable {
     let id = UUID()
-    /// Encoded image: PNG from a capture, JPEG after compression.
+    /// Encoded image: PNG from a capture, JPEG after compression, or a GIF or file restored from history.
     let data: Data
     let type: UTType
     let image: NSImage
@@ -125,10 +125,4 @@ enum ScreenCapture {
         config.height = max(1, Int((size.height * scale).rounded()))
         return (filter, config)
     }
-}
-
-func selectionRect(from start: CGPoint, to end: CGPoint, in bounds: CGRect) -> CGRect {
-    CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
-           width: abs(start.x - end.x), height: abs(start.y - end.y))
-        .integral.intersection(bounds)
 }

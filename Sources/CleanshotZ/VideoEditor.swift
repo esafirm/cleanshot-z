@@ -439,7 +439,7 @@ private struct TrimTimeline: View {
     }
 }
 
-/// The video itself, without AVKit's own controls. Transparent until a frame renders, so the poster shows through.
+/// The video itself, without AVKit's own controls.
 private struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
 

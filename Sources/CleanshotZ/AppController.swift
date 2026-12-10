@@ -99,11 +99,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         didSet { defaults.set(recordingCountdown, forKey: "recordingCountdown") }
     }
 
-    /// Slider binding that snaps to 5% steps without drawing a tick for each one.
-    var snappedReduction: Binding<Double> {
-        Binding(get: { self.compressionReduction }, set: { self.compressionReduction = ($0 * 20).rounded() / 20 })
-    }
-
     private let defaults = UserDefaults.standard
     private let shortcuts = GlobalShortcuts()
     private let recordingPlayer = RecordingPlayer()
@@ -193,11 +188,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     #if DEBUG
-    /// Opens one UI state with sample content so it can be screenshotted, then prints its window number.
+    /// Opens one UI state with sample content so it can be screenshotted.
     /// HUD states render in a normal window over a backdrop, since floating panels aren't drawn
     /// while macOS shows Mission Control or another Space.
-    /// CLEANSHOTZ_DEMO: picker, picker-recording, recording, preview, preview-hover, settings[-<page>].
-    /// CLEANSHOTZ_DEMO_IMAGES: colon-separated PNG paths for the preview states.
+    /// CLEANSHOTZ_DEMO: picker, selection, recording-options, scrolling-options, countdown, toast, recording,
+    /// preview, preview-hover, annotate, annotate-crop, annotate-background, history, pin, color-picker,
+    /// video-editor or settings[-<page>].
+    /// CLEANSHOTZ_DEMO_IMAGES: colon-separated PNG paths for the preview, annotate, history and pin states.
+    /// CLEANSHOTZ_DEMO_VIDEO: video path for the video-editor state.
+    /// CLEANSHOTZ_DEMO_OUT: PNG path that receives an off-screen render of each window.
     /// CLEANSHOTZ_DEMO_BACKDROP: image path drawn behind HUD states.
     private func showDemo(_ demo: String) {
         let env = ProcessInfo.processInfo.environment
@@ -341,7 +340,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             for window in NSApp.windows where window.isVisible && window.windowNumber < 1 << 31 {
-                print("DEMO_WINDOW \(window.windowNumber) \(window.title)")
                 // Off-screen render, for when the screen is locked and window capture is unavailable.
                 if let out = env["CLEANSHOTZ_DEMO_OUT"], let view = window.contentView?.superview ?? window.contentView,
                    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -349,7 +347,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 }
             }
-            fflush(stdout)
         }
     }
 
@@ -476,7 +473,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     private func updateRecordingTime() {
         let elapsed = recording.flatMap { $0.hasRecorded ? $0.elapsed : nil }
-        let title = elapsed?.formatted(.time(pattern: .minuteSecond(padMinuteToLength: 2))) ?? ""
+        let title = elapsed?.formatted(.time(pattern: .minuteSecond)) ?? ""
         statusItem?.button?.attributedTitle = NSAttributedString(
             string: title, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)]
         )
@@ -510,7 +507,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let panel = makePanel(size: size)
         panel.title = "Recording Controls"
         panel.hasShadow = false
-        let content = ClickThroughHostingView(rootView: RecordingControlsView(app: self))
+        let content = FirstMouseHostingView(rootView: RecordingControlsView(app: self))
         content.sizingOptions = []
         panel.contentView = content
         if let visible = (recordingScreen ?? NSScreen.atPointer)?.visibleFrame {
@@ -632,7 +629,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private func finishSelection(_ result: SelectionResult, purpose: CapturePurpose) {
         if let area = result.area, let display = result.screen.displayID,
            area.size != result.screen.frame.size, purpose == .screenshot || purpose == .recording {
-            rememberArea(area, display: display)
+            lastArea = (display, area)
         }
         switch purpose {
         case .screenshot: captureScreenshot(result)
@@ -749,7 +746,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         confirmModel.onSubmit = { [weak selection] alternate in selection?.submit(alternate: alternate) }
         confirmModel.onResize = { [weak selection] size in selection?.resizeConfirmed(to: size) }
         confirmModel.onWholeScreen = { [weak selection] in selection?.confirmWholeScreen() }
-        confirmModel.onCancel = { [weak selection] in selection?.complete(nil) }
 
         let size = RecordingOptionsView.size
         let panel = confirmPanel ?? makePanel(size: size)
@@ -757,7 +753,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             panel.title = "Recording Options"
             panel.hasShadow = false
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-            let content = ClickThroughHostingView(rootView: RecordingOptionsView(app: self, model: confirmModel))
+            let content = FirstMouseHostingView(rootView: RecordingOptionsView(app: self, model: confirmModel))
             content.sizingOptions = []
             panel.contentView = content
             confirmPanel = panel
@@ -807,10 +803,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             let rect = newValue.rect
             defaults.set([Double(newValue.display), rect.minX, rect.minY, rect.width, rect.height], forKey: "lastArea")
         }
-    }
-
-    private func rememberArea(_ rect: CGRect, display: CGDirectDisplayID) {
-        lastArea = (display, rect)
     }
 
     func capturePreviousArea() {
@@ -946,7 +938,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         panel.title = "Countdown"
         panel.hasShadow = false
         panel.level = .screenSaver
-        let content = ClickThroughHostingView(rootView: CountdownView(model: model))
+        let content = FirstMouseHostingView(rootView: CountdownView(model: model))
         content.sizingOptions = []
         panel.contentView = content
         if let frame = (screen ?? NSScreen.atPointer)?.frame {
@@ -955,7 +947,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         final class Flag { var cancelled = false }
         let flag = Flag()
         panel.onKey = { event in
-            guard event.keyCode == UInt16(kVK_Escape) else { return false }
+            guard Int(event.keyCode) == kVK_Escape else { return false }
             flag.cancelled = true
             return true
         }
@@ -1059,14 +1051,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             return
         }
         guard let screen = NSScreen.atPointer else { return }
-        // Wide enough for every mode. Clicks on the transparent margin pass through.
+        // Wide enough for every mode.
         let width: CGFloat = 1040
         let height: CGFloat = 130
         let panel = makePanel(size: CGSize(width: width, height: height))
         panel.title = "Capture Picker"
         // The SwiftUI panels draw their own shadows, which follow layout changes.
         panel.hasShadow = false
-        let content = ClickThroughHostingView(rootView: PickerView(app: self))
+        let content = FirstMouseHostingView(rootView: PickerView(app: self))
         content.sizingOptions = []
         panel.contentView = content
         let visible = screen.visibleFrame
@@ -1081,16 +1073,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private func pickerKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         guard !event.isARepeat, modifiers.isEmpty else { return false }
-        switch event.keyCode {
-        case UInt16(kVK_Escape): closePicker(animated: true)
-        case UInt16(kVK_ANSI_A): begin(.area)
-        case UInt16(kVK_ANSI_F): begin(.fullscreen)
-        case UInt16(kVK_ANSI_W): begin(.window)
-        case UInt16(kVK_ANSI_R): begin(.area, purpose: .recording)
-        case UInt16(kVK_ANSI_P): capturePreviousArea()
-        case UInt16(kVK_ANSI_S): begin(.area, purpose: .scrolling)
-        case UInt16(kVK_ANSI_O): begin(.area, purpose: .ocr)
-        case UInt16(kVK_ANSI_T): selfTimer = [0, 3, 5, 10].first { $0 > selfTimer } ?? 0
+        switch Int(event.keyCode) {
+        case kVK_Escape: closePicker(animated: true)
+        case kVK_ANSI_A: begin(.area)
+        case kVK_ANSI_F: begin(.fullscreen)
+        case kVK_ANSI_W: begin(.window)
+        case kVK_ANSI_R: begin(.area, purpose: .recording)
+        case kVK_ANSI_P: capturePreviousArea()
+        case kVK_ANSI_S: begin(.area, purpose: .scrolling)
+        case kVK_ANSI_O: begin(.area, purpose: .ocr)
+        case kVK_ANSI_T: selfTimer = [0, 3, 5, 10].first { $0 > selfTimer } ?? 0
         default: return false
         }
         return true
@@ -1172,7 +1164,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    @objc private func reopenPreview() {
+    private func reopenPreview() {
         guard currentItem != nil else { return }
         showPreview(on: NSScreen.atPointer)
         preview?.makeKey()
@@ -1194,7 +1186,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let size = previewSize
         let panel = preview ?? makePanel(size: size)
         if preview == nil {
-            let content = ClickThroughHostingView(rootView: PreviewView(app: self))
+            let content = FirstMouseHostingView(rootView: PreviewView(app: self))
             // An image's intrinsic size can resize the panel past the screen edge.
             content.sizingOptions = []
             panel.contentView = content
@@ -1251,11 +1243,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             return true
         }
         guard pressed.modifiers == 0 else { return false }
-        switch event.keyCode {
-        case UInt16(kVK_Escape): hidePreview()
-        case UInt16(kVK_Space): quickLook()
-        case UInt16(kVK_LeftArrow): movePreview(by: -1)
-        case UInt16(kVK_RightArrow): movePreview(by: 1)
+        switch Int(event.keyCode) {
+        case kVK_Escape: hidePreview()
+        case kVK_Space: quickLook()
+        case kVK_LeftArrow: movePreview(by: -1)
+        case kVK_RightArrow: movePreview(by: 1)
         default: return false
         }
         return true
@@ -1550,7 +1542,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self }
     override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
 
-    private func editedURL(for url: URL, extension fileExtension: String = "mp4") -> URL {
+    private func editedURL(for url: URL, extension fileExtension: String) -> URL {
         let folder = url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
         var candidate = folder.appendingPathComponent("\(base) (edited).\(fileExtension)")
@@ -1562,13 +1554,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return candidate
     }
 
-    private func replace(id: UUID? = nil, url: URL? = nil, with item: () -> PreviewItem) {
-        guard let index = items.firstIndex(where: {
-            switch $0 {
-            case let .screenshot(result): result.id == id
-            case let .recording(video): video.url == url
-            }
-        }) else { return }
+    /// Swaps the recording at `url` for its edited version.
+    private func replace(url: URL, with item: () -> PreviewItem) {
+        guard let index = items.firstIndex(where: { $0.id == url.path }) else { return }
         items[index] = item()
         resizePreview()
     }
@@ -1679,7 +1667,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         shortcuts.unregisterAll()
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty {
+            if Int(event.keyCode) == kVK_Escape, event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty {
                 finishEditing()
             } else if !event.isARepeat, let shortcut = Shortcut(event: event) {
                 accept(shortcut, for: action)
