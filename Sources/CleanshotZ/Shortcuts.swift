@@ -188,10 +188,11 @@ final class GlobalShortcuts {
         pressed.removeAll()
     }
 
-    func register(_ bindings: [Action: Shortcut]) -> Set<Action> {
+    /// Registers the global shortcuts and returns the actions that couldn't get theirs. `skipping` stays unregistered.
+    func register(_ bindings: [Action: Shortcut], skipping: Set<Action> = []) -> Set<Action> {
         unregisterAll()
-        var unavailable = Set<Action>()
-        for (index, action) in Action.globalActions.enumerated() {
+        var unavailable = skipping.intersection(bindings.keys)
+        for (index, action) in Action.globalActions.enumerated() where !skipping.contains(action) {
             guard let shortcut = bindings[action] else { continue }
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: Self.signature, id: UInt32(index))
@@ -205,5 +206,69 @@ final class GlobalShortcuts {
             }
         }
         return unavailable
+    }
+}
+
+/// The macOS screenshot shortcuts from System Settings → Keyboard → Keyboard Shortcuts → Screenshots.
+/// macOS runs them before any app hotkey, so an app shortcut on the same keys starts both tools.
+enum SystemScreenshotShortcuts {
+    private static let domain = "com.apple.symbolichotkeys" as CFString
+    private static let hotKeys = "AppleSymbolicHotKeys" as CFString
+    private static let shift = 0x20000, control = 0x40000, option = 0x80000, command = 0x100000
+
+    /// Symbolic hotkey IDs with the keys macOS uses when the entry was never changed:
+    /// 28 and 29 are ⌘⇧3 to a file or the clipboard, 30 and 31 the same for ⌘⇧4, and 184 is ⌘⇧5.
+    private static let defaults: [Int: (ascii: Int, key: Int, flags: Int)] = [
+        28: (51, 20, shift | command), 29: (51, 20, shift | control | command),
+        30: (52, 21, shift | command), 31: (52, 21, shift | control | command),
+        184: (53, 23, shift | command),
+    ]
+
+    static func entries() -> [String: Any] {
+        CFPreferencesAppSynchronize(domain)
+        return CFPreferencesCopyAppValue(hotKeys, domain) as? [String: Any] ?? [:]
+    }
+
+    /// The enabled screenshot shortcuts as Carbon key code and modifiers.
+    static func enabled(in entries: [String: Any] = entries()) -> [(key: UInt32, modifiers: UInt32)] {
+        defaults.compactMap { id, fallback in
+            let entry = entries[String(id)] as? [String: Any]
+            guard entry?["enabled"] as? Bool ?? true else { return nil }
+            let parameters = (entry?["value"] as? [String: Any])?["parameters"] as? [Int]
+            let key = parameters?.count == 3 ? parameters![1] : fallback.key
+            let flags = parameters?.count == 3 ? parameters![2] : fallback.flags
+            var modifiers = 0
+            if flags & shift != 0 { modifiers |= shiftKey }
+            if flags & control != 0 { modifiers |= controlKey }
+            if flags & option != 0 { modifiers |= optionKey }
+            if flags & command != 0 { modifiers |= cmdKey }
+            return (UInt32(key), UInt32(modifiers))
+        }
+    }
+
+    /// The actions whose shortcut macOS would also take.
+    static func conflicts(with bindings: [Action: Shortcut], in entries: [String: Any] = entries()) -> Set<Action> {
+        let system = enabled(in: entries)
+        return Set(bindings.compactMap { action, shortcut in
+            system.contains { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers } ? action : nil
+        })
+    }
+
+    /// Turns the macOS screenshot shortcuts off, the same as unticking them in System Settings.
+    static func disable() {
+        var entries = entries()
+        for (id, fallback) in defaults {
+            var entry = entries[String(id)] as? [String: Any]
+                ?? ["value": ["type": "standard", "parameters": [fallback.ascii, fallback.key, fallback.flags]]]
+            entry["enabled"] = false
+            entries[String(id)] = entry
+        }
+        CFPreferencesSetAppValue(hotKeys, entries as CFDictionary, domain)
+        CFPreferencesAppSynchronize(domain)
+        // Makes the running system pick up the change without logging out.
+        let activate = Process()
+        activate.executableURL = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings")
+        activate.arguments = ["-u"]
+        if (try? activate.run()) != nil { activate.waitUntilExit() }
     }
 }

@@ -10,6 +10,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     @Published private(set) var bindings = Shortcut.defaults
     @Published private(set) var unavailable: Set<Action> = []
+    /// Actions left unregistered because a macOS screenshot shortcut uses the same keys.
+    @Published private(set) var systemConflicts: Set<Action> = []
     @Published private(set) var editingShortcut: Action?
     @Published private(set) var shortcutMessage = ""
     @Published private(set) var items: [PreviewItem] = []
@@ -169,6 +171,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         shortcuts.onPress = { [weak self] action in self?.perform(action) }
         history.prune(keepingDays: historyRetention)
         refreshShortcuts()
+        // Turning the macOS shortcuts off in System Settings frees the keys, so check again when the user comes back.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, SystemScreenshotShortcuts.conflicts(with: self.bindings) != self.systemConflicts else { return }
+                self.refreshShortcuts()
+            }
+        }
+        if !systemConflicts.isEmpty {
+            DispatchQueue.main.async { [weak self] in self?.offerToTurnOffSystemShortcuts() }
+        }
         #if DEBUG
         if let demo = ProcessInfo.processInfo.environment["CLEANSHOTZ_DEMO"] { showDemo(demo) }
         #endif
@@ -1566,8 +1579,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func refreshShortcuts() {
         guard editingShortcut == nil else { return }
-        unavailable = shortcuts.register(bindings)
+        systemConflicts = SystemScreenshotShortcuts.conflicts(with: bindings)
+        unavailable = shortcuts.register(bindings, skipping: systemConflicts)
         refreshMenu()
+    }
+
+    func turnOffSystemShortcuts() {
+        SystemScreenshotShortcuts.disable()
+        refreshShortcuts()
+    }
+
+    /// Asks at launch, since sharing keys with macOS opens both screenshot tools on one press.
+    private func offerToTurnOffSystemShortcuts() {
+        let suppressKey = "keepSystemScreenshotShortcuts"
+        guard !defaults.bool(forKey: suppressKey) else { return }
+        let keys = systemConflicts.compactMap { bindings[$0]?.glyphs }.sorted().joined(separator: ", ")
+        let alert = NSAlert()
+        alert.messageText = "macOS screenshot shortcuts use \(keys)"
+        alert.informativeText = "Turn them off so these keys open \(appName) instead of the macOS screenshot tool. You can turn them back on in System Settings → Keyboard → Keyboard Shortcuts → Screenshots."
+        alert.addButton(withTitle: "Turn Off macOS Shortcuts")
+        alert.addButton(withTitle: "Not Now")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Don’t ask again"
+        NSApp.activate()
+        let response = alert.runModal()
+        if alert.suppressionButton?.state == .on { defaults.set(true, forKey: suppressKey) }
+        if response == .alertFirstButtonReturn { turnOffSystemShortcuts() }
     }
 
     func resetShortcuts() {
@@ -1609,6 +1646,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         if let duplicate = bindings.first(where: { $0.key != action && $0.value.matches(shortcut) }) {
             shortcutMessage = "\(shortcut.glyphs) already runs \(duplicate.key.title)."
+            return
+        }
+        if !SystemScreenshotShortcuts.conflicts(with: [action: shortcut]).isEmpty {
+            shortcutMessage = "\(shortcut.glyphs) is a macOS screenshot shortcut. Turn it off in System Settings first."
             return
         }
         var candidate = bindings

@@ -703,7 +703,14 @@ struct SettingsView: View {
 
     private var shortcuts: some View {
         Form {
-            if !app.unavailable.isEmpty {
+            if !app.systemConflicts.isEmpty {
+                Section {
+                    Label("macOS uses some of these keys for its own screenshots, so they open the macOS tool instead. Turn off the macOS screenshot shortcuts to use them here.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Button("Turn Off macOS Shortcuts", action: app.turnOffSystemShortcuts)
+                }
+            } else if !app.unavailable.isEmpty {
                 Section {
                     Label("Some shortcuts are in use by macOS or another app. To use ⌘⇧3, ⌘⇧4, or ⌘⇧5, turn off the matching shortcuts in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.",
                           systemImage: "exclamationmark.triangle.fill")
