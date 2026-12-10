@@ -500,7 +500,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             panel.setFrameOrigin(CGPoint(x: visible.midX - size.width / 2, y: visible.minY + 8))
         }
         recordingControls = panel
-        panel.orderFrontRegardless()
+        panel.fadeIn()
     }
 
     @objc private func menuCapture(_ sender: NSMenuItem) {
@@ -568,7 +568,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             guard let self else { return }
             self.selection = nil
             self.hideConfirmPanel()
-            if restorePreview { self.preview?.orderFrontRegardless() }
+            if restorePreview { self.preview?.fadeIn() }
             if let result { self.finishSelection(result, purpose: purpose) } else { self.releaseDesktopCover() }
         }
         if purpose == .recording || purpose == .scrolling {
@@ -760,7 +760,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         origin.x = min(max(origin.x, visible.minX - 20), visible.maxX - size.width + 20)
         panel.setFrameOrigin(origin)
-        panel.orderFrontRegardless()
+        if !panel.isVisible { panel.fadeIn() }
     }
 
     private func hideConfirmPanel() {
@@ -923,7 +923,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             flag.cancelled = true
             return true
         }
-        panel.makeKeyAndOrderFront(nil)
+        panel.fadeIn(makeKey: true)
+        // Gone at once, so it can't show up in the capture that follows.
         defer { panel.orderOut(nil) }
         let start = ContinuousClock.now
         let total = Duration.seconds(seconds)
@@ -1135,7 +1136,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         scheduleAutoClose()
         if panel.isVisible {
             panel.cancelFade()
-            panel.setFrame(target, display: true, animate: true)
+            panel.animateFrame(to: target)
             return
         }
         // Slide in from the screen edge.
@@ -1160,7 +1161,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard let preview, preview.isVisible else { return }
         var frame = preview.frame
         frame.size = previewSize
-        preview.setFrame(frame, display: true, animate: true)
+        preview.animateFrame(to: frame)
     }
 
     private func previewKey(_ event: NSEvent) -> Bool {

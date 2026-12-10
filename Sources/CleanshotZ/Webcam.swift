@@ -44,7 +44,7 @@ final class CameraBubble: NSObject {
     func show(in area: CGRect) {
         let side = size.points
         panel.setFrameOrigin(CGPoint(x: area.maxX - side - 28, y: area.minY + 28))
-        panel.orderFrontRegardless()
+        panel.fadeIn()
         let session = session
         DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
     }

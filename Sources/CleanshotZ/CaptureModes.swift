@@ -204,7 +204,7 @@ final class ScrollingCapture {
         frame.ignoresMouseEvents = true
         frame.contentView = ScrollFrameView(cutout: area)
         frame.setFrame(screen.frame, display: false)
-        frame.orderFrontRegardless()
+        frame.fadeIn()
         self.frame = frame
 
         model.onDone = { [weak self] in self?.finish(cancelled: false) }
@@ -228,7 +228,7 @@ final class ScrollingCapture {
         if origin.y < visible.minY { origin.y = min(screenArea.maxY - 10, visible.maxY - size.height) }
         if origin.y < visible.minY { origin.y = visible.minY + 10 }
         controls.setFrameOrigin(origin)
-        controls.orderFrontRegardless()
+        controls.fadeIn()
         self.controls = controls
 
         loop = Task { [weak self] in await self?.run() }

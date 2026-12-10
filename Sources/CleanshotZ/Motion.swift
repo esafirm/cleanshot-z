@@ -6,6 +6,7 @@ enum Motion {
     static let appear: TimeInterval = 0.16
     static let disappear: TimeInterval = 0.14
     static let slide: TimeInterval = 0.24
+    static let resize: TimeInterval = 0.2
 
     static let press = Animation.easeOut(duration: 0.1)
     static let hover = Animation.easeOut(duration: 0.12)
@@ -42,6 +43,15 @@ extension NSWindow {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             if start != nil { animator().setFrame(target, display: true) }
             animator().alphaValue = alpha
+        }
+    }
+
+    /// Moves or resizes the window on the shared timing.
+    @MainActor func animateFrame(to target: CGRect) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.resize
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().setFrame(target, display: true)
         }
     }
 
