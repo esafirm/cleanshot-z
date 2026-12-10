@@ -1469,6 +1469,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 showError("Couldn’t restore the capture", error.localizedDescription)
             }
         case .video:
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                showError("Couldn’t restore the recording", "\(url.path) isn’t there anymore. If it’s on another drive, connect the drive and try again.")
+                return
+            }
             Task { @MainActor in
                 self.show(.recording(await VideoPreview.load(url)), on: screen, record: false)
             }

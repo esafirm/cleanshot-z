@@ -43,7 +43,8 @@ final class CaptureHistory: ObservableObject {
         self.folder = folder
         if let data = try? Data(contentsOf: indexURL),
            let saved = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
-            entries = saved.filter { FileManager.default.fileExists(atPath: url(for: $0).path) }
+            // A linked recording stays even when its drive is unplugged, so it comes back once the drive does.
+            entries = saved.filter { $0.original != nil || FileManager.default.fileExists(atPath: url(for: $0).path) }
         }
     }
 

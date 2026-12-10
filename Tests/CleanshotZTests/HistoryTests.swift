@@ -84,6 +84,12 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(history.url(for: entry).path, video.path)
         XCTAssertEqual(CaptureHistory(folder: folder).entries, history.entries)
 
+        // An unplugged drive keeps the entry, so it works again once the drive is back.
+        let moved = folder.appendingPathComponent("moved.mp4")
+        try FileManager.default.moveItem(at: video, to: moved)
+        XCTAssertEqual(CaptureHistory(folder: folder).entries, history.entries)
+        try FileManager.default.moveItem(at: moved, to: video)
+
         history.remove(entry)
         XCTAssertTrue(history.entries.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: video.path), "The user's own file stays")
