@@ -1174,7 +1174,7 @@ private struct AnnotateView: View {
                 if document.showsBackgroundPanel {
                     Divider()
                     BackgroundPanel(document: document)
-                        .transition(.move(edge: .trailing))
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: document.showsBackgroundPanel)

@@ -194,6 +194,7 @@ final class HistoryModel: ObservableObject {
 struct HistoryView: View {
     @ObservedObject var model: HistoryModel
     @ObservedObject var history: CaptureHistory
+    @State private var appeared = false
     static let bandHeight: CGFloat = 420
 
     init(model: HistoryModel) {
@@ -207,8 +208,11 @@ struct HistoryView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { model.onClose?() }
             band
+                .offset(y: appeared ? 0 : 30)
+                .opacity(appeared ? 1 : 0)
         }
         .environment(\.colorScheme, .dark)
+        .onAppear { withAnimation(.snappy(duration: 0.3)) { appeared = true } }
     }
 
     private var band: some View {
@@ -216,7 +220,7 @@ struct HistoryView: View {
             HStack(spacing: 14) {
                 ForEach(HistoryModel.Filter.allCases) { filter in
                     Button {
-                        model.filter = filter
+                        withAnimation(.snappy(duration: 0.2)) { model.filter = filter }
                     } label: {
                         Text(filter.rawValue)
                             .font(.system(size: 15, weight: .semibold))
@@ -329,6 +333,7 @@ struct HistoryView: View {
             .disabled(!selected)
             .help("Restore to Quick Preview (Return)")
         }
+        .animation(.easeOut(duration: 0.15), value: selected)
         .padding(.top, 8)
     }
 }
@@ -358,17 +363,11 @@ final class HistoryOverlay {
     var isVisible: Bool { panel.isVisible }
 
     func show() {
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            panel.animator().alphaValue = 1
-        }
+        panel.fadeIn(makeKey: true)
     }
 
     func close() {
-        panel.orderOut(nil)
+        panel.fadeOut()
     }
 
     private func key(_ event: NSEvent) -> Bool {

@@ -114,17 +114,11 @@ final class PinWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            panel.animator().alphaValue = 1
-        }
+        panel.fadeIn(makeKey: true)
     }
 
     func close() {
-        panel.close()
+        panel.fadeOut { [weak self] in self?.panel.close() }
     }
 
     func setOpacity(_ value: CGFloat) {

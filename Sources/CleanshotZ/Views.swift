@@ -38,6 +38,19 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
+/// Grows a control a little while the pointer is over it.
+struct HoverGrow: ViewModifier {
+    var scale: CGFloat = 1.04
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(hovering ? scale : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
 struct HUDButton: View {
     let title: String
     let symbol: String
@@ -787,10 +800,13 @@ struct PreviewView: View {
                     .scaleEffect(x: 0.92, y: 1, anchor: .top)
                     .offset(y: -5)
                     .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                    .transition(.opacity.combined(with: .offset(y: 5)))
             }
             ZStack {
                 Color(white: 0.08)
                 thumbnail
+                    .id(app.currentItem?.id)
+                    .transition(.opacity)
                 if showsControls {
                     controls.transition(.opacity)
                 }
@@ -804,6 +820,8 @@ struct PreviewView: View {
         .environment(\.colorScheme, .dark)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.16), value: showsControls)
+        .animation(.easeOut(duration: 0.18), value: app.currentItem?.id)
+        .animation(.snappy(duration: 0.22), value: app.items.count > 1)
         .contextMenu { contextMenu }
     }
 
@@ -941,6 +959,7 @@ struct PreviewView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(PressableStyle())
+        .modifier(HoverGrow())
         .accessibilityLabel(title)
         .help(app.bindings[action].map { "\(title) (\($0.glyphs))" } ?? title)
     }
@@ -956,6 +975,7 @@ struct PreviewView: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressableStyle())
+        .modifier(HoverGrow(scale: 1.12))
         .accessibilityLabel(title)
         .help(title)
     }

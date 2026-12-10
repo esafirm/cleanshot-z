@@ -7,6 +7,14 @@ import SwiftUI
 enum PreviewItem {
     case screenshot(CaptureResult)
     case recording(VideoPreview)
+
+    /// Stable identity, used to cross-fade between captures.
+    var id: String {
+        switch self {
+        case let .screenshot(result): result.id.uuidString
+        case let .recording(video): video.url.path
+        }
+    }
 }
 
 @MainActor
@@ -837,15 +845,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if let visible = NSScreen.atPointer?.visibleFrame {
             panel.setFrameOrigin(CGPoint(x: visible.midX - size.width / 2, y: visible.minY + 60))
         }
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; panel.animator().alphaValue = 1 }
+        panel.fadeIn()
         toast = panel
         toastTask = Task { [weak panel] in
             try? await Task.sleep(for: .seconds(2.2))
             guard !Task.isCancelled, let panel else { return }
-            await NSAnimationContext.runAnimationGroup { $0.duration = 0.3; panel.animator().alphaValue = 0 }
-            panel.orderOut(nil)
+            panel.fadeOut()
         }
     }
 
@@ -1050,7 +1055,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func showPicker() {
         if picker?.isVisible == true {
-            closePicker()
+            closePicker(animated: true)
             return
         }
         guard let screen = NSScreen.atPointer else { return }
@@ -1069,12 +1074,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         panel.onKey = { [weak self] event in self?.pickerKey(event) ?? false }
         panel.delegate = self
         picker = panel
-        panel.alphaValue = 0
-        panel.makeKeyAndOrderFront(nil)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            panel.animator().alphaValue = 1
-        }
+        panel.fadeIn(makeKey: true)
     }
 
     /// Single-letter shortcuts for each All-In-One mode, shown in the button tooltips.
@@ -1082,7 +1082,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         guard !event.isARepeat, modifiers.isEmpty else { return false }
         switch event.keyCode {
-        case UInt16(kVK_Escape): closePicker()
+        case UInt16(kVK_Escape): closePicker(animated: true)
         case UInt16(kVK_ANSI_A): begin(.area)
         case UInt16(kVK_ANSI_F): begin(.fullscreen)
         case UInt16(kVK_ANSI_W): begin(.window)
@@ -1096,10 +1096,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return true
     }
 
-    func closePicker() {
+    /// Closes the picker. Captures close it at once so it never shows up in the shot.
+    func closePicker(animated: Bool = false) {
         let panel = picker
         picker = nil
-        panel?.orderOut(nil)
+        if animated { panel?.fadeOut() } else { panel?.orderOut(nil) }
     }
 
     private func makePanel(size: CGSize) -> CapturePanel {
@@ -1207,19 +1208,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let target = CGRect(origin: CGPoint(x: x, y: visible.minY + 10), size: size)
         scheduleAutoClose()
         if panel.isVisible {
+            panel.cancelFade()
             panel.setFrame(target, display: true, animate: true)
             return
         }
         // Slide in from the screen edge.
-        panel.setFrame(target.offsetBy(dx: previewOnRight ? size.width : -size.width, dy: 0), display: false)
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(target, display: true)
-            panel.animator().alphaValue = 1
-        }
+        panel.setFrame(target, display: false)
+        panel.fadeIn(from: offscreen(target))
     }
 
     /// Hides Quick Preview after the chosen delay, waiting while the pointer is over it.
@@ -1578,8 +1573,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         resizePreview()
     }
 
+    /// The preview frame pushed past its screen edge, where it slides in from and out to.
+    private func offscreen(_ frame: CGRect) -> CGRect {
+        frame.offsetBy(dx: previewOnRight ? frame.width : -frame.width, dy: 0)
+    }
+
     func hidePreview() {
-        preview?.orderOut(nil)
+        autoCloseTimer?.invalidate()
+        guard let preview, preview.isVisible else { return }
+        preview.fadeOut(to: offscreen(preview.frame))
     }
 
     func removeCurrentPreview() {
@@ -1636,7 +1638,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if notification.object as? NSWindow === picker { closePicker() }
+        if notification.object as? NSWindow === picker { closePicker(animated: true) }
         if notification.object as? NSWindow === settingsWindow, editingShortcut != nil { finishEditing() }
     }
 
