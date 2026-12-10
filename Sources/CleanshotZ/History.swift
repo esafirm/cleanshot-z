@@ -238,7 +238,7 @@ struct HistoryView: View {
                 .opacity(appeared ? 1 : 0)
         }
         .environment(\.colorScheme, .dark)
-        .onAppear { withAnimation(.snappy(duration: 0.3)) { appeared = true } }
+        .onAppear { withAnimation(Motion.snap) { appeared = true } }
     }
 
     private var band: some View {
@@ -246,7 +246,7 @@ struct HistoryView: View {
             HStack(spacing: 14) {
                 ForEach(HistoryModel.Filter.allCases) { filter in
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) { model.filter = filter }
+                        withAnimation(Motion.snap) { model.filter = filter }
                     } label: {
                         Text(filter.rawValue)
                             .font(.system(size: 15, weight: .semibold))
@@ -300,7 +300,7 @@ struct HistoryView: View {
                     DispatchQueue.main.async { proxy.scrollTo(model.selection, anchor: .center) }
                 }
                 .onChange(of: model.selection) { _, id in
-                    withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                    withAnimation(Motion.snap) { proxy.scrollTo(id, anchor: .center) }
                 }
             }
         }
@@ -359,7 +359,7 @@ struct HistoryView: View {
             .disabled(!selected)
             .help("Restore to Quick Preview (Return)")
         }
-        .animation(.easeOut(duration: 0.15), value: selected)
+        .animation(Motion.fade, value: selected)
         .padding(.top, 8)
     }
 }

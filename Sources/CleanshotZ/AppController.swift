@@ -132,7 +132,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     var isRecording: Bool { recording != nil }
     /// Keeps the Quick Preview hover controls visible, used for demo screenshots.
     var alwaysShowPreviewControls = false
-    @Published var settingsPage = "General"
+    @Published var settingsPage = SettingsPage.general
     #if DEBUG
     var demoElapsed: String?
     #endif
@@ -334,7 +334,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             }
         default:
             if demo.hasPrefix("settings") {
-                settingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init) ?? "General"
+                settingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.flatMap { SettingsPage(rawValue: String($0)) } ?? .general
                 showSettings()
             }
         }
@@ -1054,7 +1054,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case kVK_ANSI_P: capturePreviousArea()
         case kVK_ANSI_S: begin(.area, purpose: .scrolling)
         case kVK_ANSI_O: begin(.area, purpose: .ocr)
-        case kVK_ANSI_T: selfTimer = [0, 3, 5, 10].first { $0 > selfTimer } ?? 0
+        case kVK_ANSI_T: selfTimer = CaptureOptions.delays.first { $0 > selfTimer } ?? 0
         default: return false
         }
         return true
@@ -1521,7 +1521,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         resizePreview()
     }
 
-    func showSettings(page: String) {
+    func showSettings(page: SettingsPage) {
         settingsPage = page
         showSettings()
     }

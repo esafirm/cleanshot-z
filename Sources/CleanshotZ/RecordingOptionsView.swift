@@ -58,7 +58,7 @@ struct RecordingOptionsView: View {
             }
             .frame(height: 52)
             if model.purpose == .recording {
-                Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
+                Rectangle().fill(HUD.divider).frame(height: 1)
                 HStack(spacing: 0) {
                     toggle("mic", off: "mic.slash", value: $app.microphone, help: "Record the microphone")
                     cellDivider
@@ -74,21 +74,21 @@ struct RecordingOptionsView: View {
                 .frame(height: 52)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .hudPanel(radius: 22)
+        .clipShape(RoundedRectangle(cornerRadius: HUD.stackRadius, style: .continuous))
+        .hudPanel(radius: HUD.stackRadius)
     }
 
     private var optionsMenu: some View {
         Menu {
             Picker("Countdown", selection: $app.recordingCountdown) {
                 Text("No Countdown").tag(0)
-                ForEach([3, 5, 10], id: \.self) { Text("\($0) Second Countdown").tag($0) }
+                ForEach(CaptureOptions.delays, id: \.self) { Text("\($0) Second Countdown").tag($0) }
             }
             .pickerStyle(.inline)
             Divider()
             Toggle("Hide Desktop Icons", isOn: $app.hideDesktopIcons)
             Divider()
-            Button("Recording Settings…") { app.showSettings(page: "Screen Recording") }
+            Button("Recording Settings…") { app.showSettings(page: .recording) }
         } label: {
             cellIcon("slider.vertical.3")
         }
@@ -109,7 +109,7 @@ struct RecordingOptionsView: View {
                         .padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white))
                 }
-                Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
+                Rectangle().fill(HUD.divider).frame(height: 1)
                 actionRow(title: "Record Video", shortcut: "↩", alternate: false) {
                     Image(systemName: "video.fill").font(.system(size: 17))
                 }
@@ -119,8 +119,8 @@ struct RecordingOptionsView: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .hudPanel(radius: 22)
+        .clipShape(RoundedRectangle(cornerRadius: HUD.stackRadius, style: .continuous))
+        .hudPanel(radius: HUD.stackRadius)
     }
 
     private func actionRow<Icon: View>(title: String, shortcut: String, alternate: Bool,
@@ -145,7 +145,7 @@ struct RecordingOptionsView: View {
     }
 
     private var cellDivider: some View {
-        Rectangle().fill(.white.opacity(0.1)).frame(width: 1).frame(maxHeight: .infinity)
+        Rectangle().fill(HUD.divider).frame(width: 1).frame(maxHeight: .infinity)
     }
 
     private func cellIcon(_ symbol: String) -> some View {
@@ -185,7 +185,7 @@ struct RecordingOptionsView: View {
         .font(.system(size: 17, weight: .medium).monospacedDigit())
         .foregroundStyle(.white)
         .frame(width: 64, height: 34)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.black.opacity(0.35)))
+        .background(RoundedRectangle(cornerRadius: HUD.wellRadius, style: .continuous).fill(HUD.well))
         .disabled(model.isWindow)
     }
 }

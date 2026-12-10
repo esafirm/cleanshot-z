@@ -323,7 +323,7 @@ private struct ScrollingControlsView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 30, height: 30)
-                    .background(.white.opacity(0.12), in: Circle())
+                    .background(HUD.divider, in: Circle())
             }
             .buttonStyle(PressableStyle())
             .foregroundStyle(.white)
@@ -341,7 +341,7 @@ private struct ScrollingControlsView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 64)
-        .hudPanel(radius: 22)
+        .hudPanel(radius: HUD.stackRadius)
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
@@ -407,4 +407,14 @@ final class DesktopCover {
         }
         windows.removeAll()
     }
+}
+
+/// Choices shared by the capture bar, recording options and Settings.
+enum CaptureOptions {
+    /// Seconds offered for the self-timer and the recording countdown.
+    static let delays = [3, 5, 10]
+    /// Area shapes for `AppController.selectionAspect`.
+    static let shapes: [(tag: String, title: String)] = [
+        ("free", "Freeform"), ("1:1", "Square (1:1)"), ("4:3", "4:3"), ("3:2", "3:2"), ("16:9", "16:9"), ("fixed", "Fixed Size"),
+    ]
 }

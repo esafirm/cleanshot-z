@@ -9,12 +9,24 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 
 // MARK: - HUD building blocks
 
-let recordRed = Color(red: 1, green: 0.27, blue: 0.23)
+/// Values shared by the on-screen controls so every panel matches.
+enum HUD {
+    /// Corner radius of a one-row bar, and of the taller stacked panels.
+    static let radius: CGFloat = 20
+    static let stackRadius: CGFloat = 22
+    static let divider = Color.white.opacity(0.12)
+    static let hover = Color.white.opacity(0.08)
+    /// Sunken fields such as the size wells.
+    static let well = Color.black.opacity(0.35)
+    static let wellRadius: CGFloat = 9
+    /// System red, like the menu bar icon while recording. On the dark HUD it resolves to (1, 0.27, 0.23).
+    static let red = Color(nsColor: .systemRed)
+}
 
 extension View {
     /// Neutral dark glass used by every on-screen control: graphite fill over a blur,
     /// a light top edge, a dark outer hairline and a soft drop shadow.
-    func hudPanel(radius: CGFloat = 20) -> some View {
+    func hudPanel(radius: CGFloat = HUD.radius) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return background {
             shape.fill(.ultraThinMaterial)
@@ -35,7 +47,7 @@ struct PressableStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(Motion.press, value: configuration.isPressed)
     }
 }
 
@@ -48,7 +60,7 @@ struct HoverGrow: ViewModifier {
         content
             .scaleEffect(hovering ? scale : 1)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(Motion.hover, value: hovering)
     }
 }
 
@@ -78,13 +90,13 @@ struct HUDButton: View {
             .frame(width: width, height: 62)
             .background {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(selected ? selectedFill : .white.opacity(hovering ? 0.09 : 0))
+                    .fill(selected ? selectedFill : hovering ? HUD.hover : .clear)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(Motion.hover, value: hovering)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -92,7 +104,7 @@ struct HUDButton: View {
 
 struct HUDDivider: View {
     var body: some View {
-        Rectangle().fill(.white.opacity(0.13)).frame(width: 1, height: 36).padding(.horizontal, 6)
+        Rectangle().fill(HUD.divider).frame(width: 1, height: 36).padding(.horizontal, 6)
     }
 }
 
@@ -134,7 +146,7 @@ struct PickerView: View {
         Menu {
             Picker("Self-Timer", selection: $app.selfTimer) {
                 Text("Off").tag(0)
-                ForEach([3, 5, 10], id: \.self) { Text("\($0) Seconds").tag($0) }
+                ForEach(CaptureOptions.delays, id: \.self) { Text("\($0) Seconds").tag($0) }
             }
             .pickerStyle(.inline)
         } label: {
@@ -163,12 +175,7 @@ struct PickerView: View {
             HUDDivider()
             Menu {
                 Picker("Shape", selection: $app.selectionAspect) {
-                    Text("Freeform").tag("free")
-                    Text("Square (1:1)").tag("1:1")
-                    Text("4:3").tag("4:3")
-                    Text("3:2").tag("3:2")
-                    Text("16:9").tag("16:9")
-                    Text("Fixed Size").tag("fixed")
+                    ForEach(CaptureOptions.shapes, id: \.tag) { Text($0.title).tag($0.tag) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
@@ -224,7 +231,7 @@ private struct SizeWell: View {
             .font(.system(size: 17, weight: .medium).monospacedDigit())
             .foregroundStyle(.white)
             .frame(width: 66, height: 36)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.black.opacity(0.35)))
+            .background(RoundedRectangle(cornerRadius: HUD.wellRadius, style: .continuous).fill(HUD.well))
             .help("Type a size to capture a fixed area")
     }
 }
@@ -284,11 +291,11 @@ struct RecordingControlsView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
-        .animation(.easeOut(duration: 0.15), value: phase)
+        .animation(Motion.fade, value: phase)
     }
 
     private var divider: some View {
-        Rectangle().fill(.white.opacity(0.12)).frame(width: 1).frame(maxHeight: .infinity)
+        Rectangle().fill(HUD.divider).frame(width: 1).frame(maxHeight: .infinity)
     }
 
     private func segment(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
@@ -307,7 +314,7 @@ struct RecordingControlsView: View {
 
     private func stopColor(_ phase: Recording.Phase?) -> Color {
         switch phase {
-        case .recording: recordRed
+        case .recording: HUD.red
         case .paused: .orange
         default: .white.opacity(0.7)
         }
@@ -330,7 +337,7 @@ struct CellStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
-            .background(.white.opacity(hovering && isEnabled ? 0.08 : 0))
+            .background(hovering && isEnabled ? HUD.hover : .clear)
             .onHover { hovering = $0 }
     }
 }
@@ -377,7 +384,7 @@ struct CountdownView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
-        .animation(.snappy, value: model.remaining)
+        .animation(Motion.snap, value: model.remaining)
     }
 }
 
@@ -414,7 +421,7 @@ struct ToastView: View {
 
 // MARK: - Settings
 
-private enum SettingsPage: String, CaseIterable, Identifiable {
+enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
     case shortcuts = "Shortcuts"
     case quickAccess = "Quick Access"
@@ -460,8 +467,8 @@ private struct SettingsIcon: View {
 struct SettingsView: View {
     @ObservedObject var app: AppController
     private var page: SettingsPage {
-        get { SettingsPage(rawValue: app.settingsPage) ?? .general }
-        nonmutating set { app.settingsPage = newValue.rawValue }
+        get { app.settingsPage }
+        nonmutating set { app.settingsPage = newValue }
     }
 
     var body: some View {
@@ -616,7 +623,7 @@ struct SettingsView: View {
             Section {
                 Picker("Self-timer", selection: $app.selfTimer) {
                     Text("Off").tag(0)
-                    ForEach([3, 5, 10], id: \.self) { Text("\($0) seconds").tag($0) }
+                    ForEach(CaptureOptions.delays, id: \.self) { Text("\($0) seconds").tag($0) }
                 }
                 Toggle("Hide desktop icons while capturing", isOn: $app.hideDesktopIcons)
             } header: {
@@ -627,12 +634,7 @@ struct SettingsView: View {
             }
             Section("Shape") {
                 Picker("Area shape", selection: $app.selectionAspect) {
-                    Text("Freeform").tag("free")
-                    Text("Square (1:1)").tag("1:1")
-                    Text("4:3").tag("4:3")
-                    Text("3:2").tag("3:2")
-                    Text("16:9").tag("16:9")
-                    Text("Fixed size").tag("fixed")
+                    ForEach(CaptureOptions.shapes, id: \.tag) { Text($0.title).tag($0.tag) }
                 }
             }
         }
@@ -660,7 +662,7 @@ struct SettingsView: View {
             Section {
                 Picker("Countdown", selection: $app.recordingCountdown) {
                     Text("Off").tag(0)
-                    ForEach([3, 5, 10], id: \.self) { Text("\($0) seconds").tag($0) }
+                    ForEach(CaptureOptions.delays, id: \.self) { Text("\($0) seconds").tag($0) }
                 }
             } header: {
                 Text("Start")
@@ -817,9 +819,9 @@ struct PreviewView: View {
         .padding(10)
         .environment(\.colorScheme, .dark)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.16), value: showsControls)
-        .animation(.easeOut(duration: 0.18), value: app.currentItem?.id)
-        .animation(.snappy(duration: 0.22), value: app.items.count > 1)
+        .animation(Motion.fade, value: showsControls)
+        .animation(Motion.fade, value: app.currentItem?.id)
+        .animation(Motion.snap, value: app.items.count > 1)
         .contextMenu { contextMenu }
     }
 

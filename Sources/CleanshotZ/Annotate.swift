@@ -1146,7 +1146,7 @@ private struct AnnotateView: View {
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .animation(.snappy(duration: 0.2), value: document.showsBackgroundPanel)
+            .animation(Motion.snap, value: document.showsBackgroundPanel)
             Divider()
             bottomBar
         }

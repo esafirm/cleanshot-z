@@ -49,7 +49,7 @@ final class VideoEditorModel: ObservableObject {
 
     /// The export size before compression, used for the estimate in the compression popover.
     var uncompressedBytes: Int? {
-        video.fileSize.map { Int(Double($0) * length / duration * (halfResolution ? 0.35 : 1)) }
+        video.fileSize.map { Int(Double($0) * length / duration * (halfResolution ? Compressor.halfResolutionBitrate : 1)) }
     }
 
     var options: Compressor.VideoOptions {

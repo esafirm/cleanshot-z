@@ -1,10 +1,16 @@
 import AppKit
+import SwiftUI
 
 /// Shared timings so every panel appears and leaves the same way.
 enum Motion {
     static let appear: TimeInterval = 0.16
     static let disappear: TimeInterval = 0.14
     static let slide: TimeInterval = 0.24
+
+    static let press = Animation.easeOut(duration: 0.1)
+    static let hover = Animation.easeOut(duration: 0.12)
+    static let fade = Animation.easeOut(duration: 0.16)
+    static let snap = Animation.snappy(duration: 0.24)
 }
 
 /// Bumped on every fade so a fade-out that finishes after the window was shown again leaves it alone.

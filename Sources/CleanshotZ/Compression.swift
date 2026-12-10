@@ -79,6 +79,9 @@ enum Compressor {
 
     // MARK: Videos
 
+    /// Bitrate share kept when exporting at half resolution: a quarter of the pixels, with some headroom.
+    static let halfResolutionBitrate = 0.35
+
     struct VideoOptions {
         /// Share of the original bitrate to remove, 0 keeps the quality.
         var reduction = 0.0
@@ -102,7 +105,7 @@ enum Compressor {
 
         let audioBitrate = audioTracks.isEmpty ? 0.0 : 96_000
         // Fewer pixels need fewer bits for the same look.
-        let sourceBitrate = Double(fileSize) * 8 / fullDuration * (options.halfResolution ? 0.35 : 1)
+        let sourceBitrate = Double(fileSize) * 8 / fullDuration * (options.halfResolution ? halfResolutionBitrate : 1)
         let videoBitrate = max(200_000, sourceBitrate * (1 - reduction) - audioBitrate)
         let fps = Double(frameRate > 0 ? frameRate : 30)
         var size = options.halfResolution ? CGSize(width: naturalSize.width / 2, height: naturalSize.height / 2) : naturalSize

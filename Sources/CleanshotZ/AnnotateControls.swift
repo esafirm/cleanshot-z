@@ -224,7 +224,7 @@ struct ColorPickerView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
                 HStack(spacing: 10) {
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) { expanded = true }
+                        withAnimation(Motion.snap) { expanded = true }
                     } label: {
                         Circle()
                             .fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
@@ -235,7 +235,7 @@ struct ColorPickerView: View {
                     .buttonStyle(.plain)
                     .help("More colors")
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) { expanded = false }
+                        withAnimation(Motion.snap) { expanded = false }
                     } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10, weight: .bold))
