@@ -11,7 +11,7 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>com.framemark.capture</string>
+    <string>com.nolambda.cleanshotz</string>
     <key>CFBundleName</key>
     <string>Cleanshot Z</string>
     <key>CFBundlePackageType</key>

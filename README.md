@@ -55,4 +55,4 @@ Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Qui
 
 The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, AVKit for playback and editing, and Vision for text recognition. Run the tests with `swift test`.
 
-The build script reuses the local signing identity when its keychain is present in `~/Library/Application Support/Cleanshot Z/Signing`. Builds on a Mac without that keychain are ad hoc signed, so macOS may ask for screen recording permission after an update.
+The build script reuses the local signing identity when its keychain is present in `~/Library/Application Support/Cleanshot Z/Signing`. Builds on a Mac without that keychain are ad hoc signed, so macOS may ask for screen recording permission after an update. The bundle ID changed from `com.framemark.capture` to `com.nolambda.cleanshotz`, so builds from before that change need the screen recording, camera and microphone permissions granted again. Settings carry over.

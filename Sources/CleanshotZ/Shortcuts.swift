@@ -146,7 +146,7 @@ struct Shortcut: Codable, Equatable {
 
 @MainActor
 final class GlobalShortcuts {
-    private static let signature: OSType = 0x46726D6B // FrmK
+    private static let signature: OSType = 0x4373685A // CshZ
     private var refs: [Action: EventHotKeyRef] = [:]
     private var handler: EventHandlerRef?
     private var pressed = Set<UInt32>()
