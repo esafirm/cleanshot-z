@@ -576,12 +576,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let selection = Selection(mode: action == .window ? .window : .area, options: options)
         self.selection = selection
         let restorePreview = preview?.isVisible == true
+        let previewScreen = preview?.screen
         if restorePreview { preview?.orderOut(nil) }
         selection.onFinish = { [weak self] result in
             guard let self else { return }
             self.selection = nil
             self.hideConfirmPanel()
-            if restorePreview { self.preview?.fadeIn() }
+            // Placed again from scratch, since a slide-out may have been cut off halfway. Skipped once the last card is gone.
+            if restorePreview, self.currentItem != nil { self.showPreview(on: previewScreen) }
             if let result { self.finishSelection(result, purpose: purpose) } else { self.releaseDesktopCover() }
         }
         if purpose == .recording || purpose == .scrolling {
