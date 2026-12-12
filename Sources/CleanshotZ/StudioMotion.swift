@@ -186,10 +186,10 @@ extension StudioZoom {
 
 extension StudioProject {
     /// Adds the automatic zooms once, the first time the project is prepared for rendering.
-    mutating func addAutoZooms(events: StudioEventLog, duration: Double, scale: Double = StudioZoom.defaultScale) {
+    mutating func addAutoZooms(events: StudioEventLog, duration: Double) {
         guard !autoZoomed else { return }
         autoZoomed = true
-        zooms += StudioZoom.auto(from: events, duration: duration, scale: scale)
+        zooms += StudioZoom.auto(from: events, duration: duration, scale: autoZoomScale)
         zooms.sort { $0.start < $1.start }
     }
 }

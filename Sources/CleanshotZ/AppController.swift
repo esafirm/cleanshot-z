@@ -57,6 +57,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
     /// Days to keep Studio projects after their last edit. Zero keeps them forever.
+    /// The edits new Studio projects start with.
+    @Published var studioDefaults: StudioDefaults {
+        didSet { studioDefaults.save(defaults) }
+    }
     @Published var studioRetention: Int {
         didSet {
             defaults.set(studioRetention, forKey: "studioRetention")
@@ -190,6 +194,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
         historyRetention = UserDefaults.standard.object(forKey: "historyRetention") as? Int ?? 30
         studioRetention = UserDefaults.standard.object(forKey: "studioRetention") as? Int ?? 7
+        studioDefaults = StudioDefaults.load()
         afterCapture = UserDefaults.standard.data(forKey: "afterCapture")
             .flatMap { try? JSONDecoder().decode(AfterCaptureSettings.self, from: $0) } ?? AfterCaptureSettings()
         previewOnRight = UserDefaults.standard.bool(forKey: "previewOnRight")
@@ -1098,7 +1103,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         showToast(symbol: "sparkles.tv", title: "Rendering Studio recording…")
         do {
             let assets = try await StudioAssets.load(project)
-            var document = (try? StudioLibrary.loadProject(project)) ?? StudioProject(name: name, created: .now)
+            var document = (try? StudioLibrary.loadProject(project)) ?? StudioDefaults.load().project(name: name, created: .now)
             document.addAutoZooms(events: assets.events, duration: assets.duration)
             try? StudioLibrary.save(document, to: StudioLibrary.document(project))
             // Quick Access shares a video, whatever the project exports by default.

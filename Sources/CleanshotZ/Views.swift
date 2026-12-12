@@ -431,6 +431,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case quickAccess = "Quick Access"
     case screenshots = "Screenshots"
     case recording = "Screen Recording"
+    case studio = "Studio"
+    case advanced = "Advanced"
 
     var id: Self { self }
 
@@ -441,6 +443,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .quickAccess: "rectangle.on.rectangle"
         case .screenshots: "camera.viewfinder"
         case .recording: "video.fill"
+        case .studio: "sparkles.tv"
+        case .advanced: "gearshape.2.fill"
         }
     }
 
@@ -451,6 +455,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .quickAccess: .green
         case .screenshots: .blue
         case .recording: .red
+        case .studio: .purple
+        case .advanced: Color(red: 0.35, green: 0.38, blue: 0.45)
         }
     }
 }
@@ -490,6 +496,8 @@ struct SettingsView: View {
                     case .quickAccess: quickAccess
                     case .screenshots: screenshots
                     case .recording: recording
+                    case .studio: StudioSettingsPage(app: app)
+                    case .advanced: AdvancedSettingsPage(app: app)
                     }
                 }
                 .formStyle(.grouped)
@@ -586,8 +594,6 @@ struct SettingsView: View {
                 Text("A copy of every capture is kept so you can restore it to Quick Preview later.")
                     .foregroundStyle(.secondary)
             }
-            StudioProjectsSection(app: app, history: app.history)
-            AboutSection(app: app, updates: app.updates)
         }
     }
 
@@ -697,26 +703,6 @@ struct SettingsView: View {
             } footer: {
                 Text("Keystrokes show at the bottom of the recorded area and need Accessibility access. Shortcuts only shows keys pressed with ⌘, ⌃ or ⌥. Password fields are never shown. Hide notifications leaves banners out of the video without turning on Do Not Disturb. Neither applies when you record a single window.")
                     .foregroundStyle(.secondary)
-            }
-            Section {
-                LabeledContent("Default size reduction") {
-                    Text(verbatim: "\(Int((app.compressionReduction * 100).rounded()))%")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Slider(value: $app.compressionReduction.fivePercentSteps, in: 0.1...0.9)
-                        .frame(width: 160)
-                        .labelsHidden()
-                }
-            } header: {
-                Text("Compression")
-            } footer: {
-                Text("Starting point for the Compress option in Annotate and the video editor. Compression is applied when you export, and the original capture is kept.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Video") {
-                LabeledContent("Format", value: "MP4 (H.264)")
-                LabeledContent("Frame rate", value: "30 fps")
             }
         }
     }
@@ -1448,7 +1434,7 @@ private struct AfterCaptureTable: View {
 }
 
 /// The version, update checks and the setup guide, at the bottom of General.
-private struct AboutSection: View {
+struct AboutSection: View {
     let app: AppController
     @ObservedObject var updates: Updates
 
@@ -1514,7 +1500,7 @@ private struct FileNameSection: View {
 }
 
 /// Studio projects keep raw footage, so they get their own limit, separate from capture history.
-private struct StudioProjectsSection: View {
+struct StudioProjectsSection: View {
     @ObservedObject var app: AppController
     @ObservedObject var history: CaptureHistory
     @State private var size: Int64?

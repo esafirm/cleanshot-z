@@ -59,7 +59,7 @@ final class StudioEditorModel: ObservableObject {
     init(project url: URL) {
         projectURL = url
         project = (try? StudioLibrary.loadProject(url))
-            ?? StudioProject(name: url.deletingPathExtension().lastPathComponent, created: .now)
+            ?? StudioDefaults.load().project(name: url.deletingPathExtension().lastPathComponent, created: .now)
         player.actionAtItemEnd = .pause
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time.seconds) }
@@ -199,7 +199,7 @@ final class StudioEditorModel: ObservableObject {
     func regenerateZooms() {
         guard let assets else { return }
         let manual = project.zooms.filter { !$0.auto }
-        let fresh = StudioZoom.auto(from: assets.events, duration: assets.duration)
+        let fresh = StudioZoom.auto(from: assets.events, duration: assets.duration, scale: project.autoZoomScale)
         edit(\.zooms, (manual + fresh).sorted { $0.start < $1.start })
     }
 

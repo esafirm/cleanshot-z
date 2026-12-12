@@ -17,6 +17,8 @@ struct StudioProject: Codable, Equatable {
     var zooms: [StudioZoom] = []
     /// Set once the automatic zooms were added, so they are added only once.
     var autoZoomed = false
+    /// The zoom level of new Smart Zooms.
+    var autoZoomScale = StudioZoom.defaultScale
     var keystrokes = StudioKeystrokeStyle()
     var camera = StudioCameraStyle()
     /// 0 is off, 1 is the most blur on zoom moves and a fast cursor.
@@ -320,16 +322,21 @@ enum StudioLibrary {
     }
 
     static func decodeProject(_ data: Data) throws -> StudioProject {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let defaults = try JSONSerialization.jsonObject(with: encoder.encode(StudioProject(name: "", created: .now)))
-        let saved = try JSONSerialization.jsonObject(with: data)
-        let merged = try JSONSerialization.data(withJSONObject: merge(defaults, saved))
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        var project = try decoder.decode(StudioProject.self, from: merged)
+        var project = try decode(data, filling: StudioProject(name: "", created: .now))
         project.version = max(project.version, StudioProject.currentVersion)
         return project
+    }
+
+    /// Decodes `data`, taking each value it lacks from `defaults`.
+    static func decode<T: Codable>(_ data: Data, filling defaults: T) throws -> T {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let base = try JSONSerialization.jsonObject(with: encoder.encode(defaults))
+        let saved = try JSONSerialization.jsonObject(with: data)
+        let merged = try JSONSerialization.data(withJSONObject: merge(base, saved))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self, from: merged)
     }
 
     /// `saved` with the keys it lacks filled in from `defaults`, at every level.
@@ -417,9 +424,8 @@ final class StudioSession {
             log.cameraOffset = start - first
         }
         try StudioLibrary.save(log, to: StudioLibrary.events(project))
-        var document = StudioProject(name: name, created: .now)
+        var document = StudioDefaults.load().project(name: name, created: .now)
         document.addAutoZooms(events: log, duration: clock.duration)
-        document.camera = StudioCameraStyle.matchingBubble()
         try StudioLibrary.save(document, to: StudioLibrary.document(project))
         StudioLibrary.saveThumbnail(thumbnail, in: project)
     }
