@@ -239,3 +239,45 @@ final class StudioZoomRenderTests: XCTestCase {
         XCTAssertTrue(cursor.1 > 200 && cursor.0 < 40, "The cursor grows with the zoom, got \(cursor)")
     }
 }
+
+final class StudioClipEditTests: XCTestCase {
+    private let whole = StudioTimeline(clips: [], sourceDuration: 10)
+
+    func testSplitMakesTwoClipsThatPlayTheSame() throws {
+        let clips = try XCTUnwrap(whole.splitting(at: 4, minimum: 0.3))
+        XCTAssertEqual(clips, [.init(start: 0, end: 4), .init(start: 4, end: 10)])
+        XCTAssertEqual(StudioTimeline(clips: clips, sourceDuration: 10).duration, 10)
+    }
+
+    func testSplitTooCloseToAnEdgeIsRefused() {
+        XCTAssertNil(whole.splitting(at: 0.1, minimum: 0.3))
+        XCTAssertNil(whole.splitting(at: 9.8, minimum: 0.3))
+    }
+
+    func testSplitInACutPartIsRefused() {
+        let timeline = StudioTimeline(clips: [.init(start: 0, end: 3), .init(start: 6, end: 10)], sourceDuration: 10)
+        XCTAssertNil(timeline.splitting(at: 4.5, minimum: 0.3))
+    }
+
+    func testDeletingTheMiddleCutsItOut() throws {
+        let split = StudioTimeline(clips: try XCTUnwrap(whole.splitting(at: 3, minimum: 0.3)), sourceDuration: 10)
+        let three = StudioTimeline(clips: try XCTUnwrap(split.splitting(at: 6, minimum: 0.3)), sourceDuration: 10)
+        let cut = StudioTimeline(clips: try XCTUnwrap(three.deleting(1)), sourceDuration: 10)
+        XCTAssertEqual(cut.clips, [.init(start: 0, end: 3), .init(start: 6, end: 10)])
+        XCTAssertEqual(cut.duration, 7)
+        XCTAssertEqual(cut.sourceTime(output: 3.5), 6.5, accuracy: 1e-9)
+    }
+
+    func testTheLastClipCantBeDeleted() {
+        XCTAssertNil(whole.deleting(0))
+    }
+
+    func testClipEdgesStopAtTheirNeighbors() throws {
+        let timeline = StudioTimeline(clips: [.init(start: 0, end: 3), .init(start: 6, end: 10)], sourceDuration: 10)
+        XCTAssertEqual(try XCTUnwrap(timeline.settingStart(1, to: 1, minimum: 0.3))[1].start, 3, "Stops at the end of the clip before")
+        XCTAssertEqual(try XCTUnwrap(timeline.settingStart(1, to: 9.9, minimum: 0.3))[1].start, 9.7, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(timeline.settingEnd(0, to: 8, minimum: 0.3, sourceDuration: 10))[0].end, 6, "Stops at the next clip")
+        XCTAssertEqual(try XCTUnwrap(timeline.settingEnd(1, to: 12, minimum: 0.3, sourceDuration: 10))[1].end, 10)
+        XCTAssertEqual(try XCTUnwrap(timeline.settingStart(0, to: -2, minimum: 0.3))[0].start, 0)
+    }
+}

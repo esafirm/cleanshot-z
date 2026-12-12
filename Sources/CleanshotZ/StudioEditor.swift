@@ -25,6 +25,8 @@ final class StudioEditorModel: ObservableObject {
     @Published var tab = Tab.background
     /// The zoom picked on the zoom track.
     @Published var selectedZoom: StudioZoom.ID?
+    /// The clip picked on the filmstrip, by index.
+    @Published var selectedClip: Int?
     @Published var showsExport = false
 
     private var undoStack: [StudioProject] = [] { didSet { canUndo = !undoStack.isEmpty } }
@@ -41,8 +43,8 @@ final class StudioEditorModel: ObservableObject {
 
     /// The preview renders at most this size, long side by short side. Export uses its own resolution.
     static let previewBox = (1920.0, 1080.0)
-    /// Shortest length the trim handles allow, in seconds.
-    static let minimumLength = 0.5
+    /// Shortest clip the handles and Split allow, in seconds.
+    static let minimumClipLength = 0.3
 
     init(project url: URL) {
         projectURL = url
@@ -59,7 +61,8 @@ final class StudioEditorModel: ObservableObject {
     var timeline: StudioTimeline { StudioTimeline(clips: project.clips, sourceDuration: sourceDuration) }
     var trimStart: Double { timeline.clips.first?.start ?? 0 }
     var trimEnd: Double { timeline.clips.last?.end ?? sourceDuration }
-    var isTrimmed: Bool { trimStart > 0.01 || trimEnd < sourceDuration - 0.01 }
+    /// True once anything was cut or split.
+    var hasCuts: Bool { timeline.clips.count > 1 || timeline.duration < sourceDuration - 0.01 }
     var isExporting: Bool { exportProgress != nil }
     var hasCursorData: Bool { !(assets?.events.cursor.isEmpty ?? true) }
     /// Where the playhead is in the edited video.
@@ -131,6 +134,7 @@ final class StudioEditorModel: ObservableObject {
             redraw()
         }
         if let id = selectedZoom, !next.zooms.contains(where: { $0.id == id }) { selectedZoom = nil }
+        if let index = selectedClip, index >= timeline.clips.count { selectedClip = nil }
         scheduleSave()
     }
 
@@ -191,27 +195,58 @@ final class StudioEditorModel: ObservableObject {
 
     /// Removes what's selected on the timeline.
     func deleteSelection() {
-        if let id = selectedZoom { deleteZoom(id) }
+        if let id = selectedZoom {
+            deleteZoom(id)
+        } else if let index = selectedClip {
+            deleteClip(index)
+        }
     }
 
     // MARK: Trim
 
-    func setTrimStart(_ value: Double) {
-        var clips = timeline.clips
-        clips[0].start = min(max(0, value), trimEnd - Self.minimumLength, clips[0].end - StudioTimeline.minimumClip)
-        playhead = clips[0].start
+    /// Moves the start of a clip, between the end of the clip before it and its own end.
+    func setClipStart(_ index: Int, _ value: Double) {
+        guard let clips = timeline.settingStart(index, to: value, minimum: Self.minimumClipLength) else { return }
+        playhead = clips[index].start
+        selectedClip = index
         edit(\.clips, clips)
     }
 
-    func setTrimEnd(_ value: Double) {
-        var clips = timeline.clips
-        let last = clips.count - 1
-        clips[last].end = max(min(sourceDuration, value), trimStart + Self.minimumLength, clips[last].start + StudioTimeline.minimumClip)
-        playhead = clips[last].end
+    /// Moves the end of a clip, between its own start and the start of the clip after it.
+    func setClipEnd(_ index: Int, _ value: Double) {
+        guard let clips = timeline.settingEnd(index, to: value, minimum: Self.minimumClipLength, sourceDuration: sourceDuration) else { return }
+        playhead = clips[index].end
+        selectedClip = index
         edit(\.clips, clips)
     }
 
-    func resetTrim() {
+    /// The clip at a time of the raw recording.
+    func clipIndex(at source: Double) -> Int? {
+        timeline.clips.firstIndex { source >= $0.start && source <= $0.end }
+    }
+
+    /// Splits the clip under the playhead in two.
+    func split() {
+        guard let index = clipIndex(at: playhead),
+              let clips = timeline.splitting(at: playhead, minimum: Self.minimumClipLength) else { return }
+        edit(\.clips, clips)
+        selectedClip = index + 1
+        selectedZoom = nil
+    }
+
+    var canSplit: Bool { timeline.splitting(at: playhead, minimum: Self.minimumClipLength) != nil }
+
+    /// Cuts a clip out of the video. The last clip can't go.
+    func deleteClip(_ index: Int) {
+        guard let clips = timeline.deleting(index) else { return }
+        selectedClip = nil
+        edit(\.clips, clips)
+        seek(to: playhead)
+    }
+
+    /// Keeps the whole recording again.
+    func resetClips() {
+        selectedClip = nil
         edit(\.clips, [])
     }
 
@@ -787,13 +822,39 @@ private struct StudioTransport: View {
                 Text(verbatim: "\(Self.clock(model.outputTime)) / \(Self.clock(model.timeline.duration))")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
-                if model.isTrimmed {
-                    Button("Reset Trim", action: model.resetTrim)
+                Button {
+                    model.split()
+                } label: {
+                    Label("Split", systemImage: "scissors")
+                }
+                .keyboardShortcut("b", modifiers: .command)
+                .disabled(!model.canSplit)
+                .help("Split the clip at the playhead (S or ⌘B)")
+                Button {
+                    if let index = model.selectedClip { model.deleteClip(index) }
+                } label: {
+                    Label("Delete Clip", systemImage: "trash")
+                }
+                .disabled(model.selectedClip == nil || model.timeline.clips.count < 2)
+                .help("Cut the selected clip out of the video (Delete)")
+                if model.hasCuts {
+                    Button("Reset Cuts", action: model.resetClips)
                         .buttonStyle(.link)
                         .font(.callout)
                         .help("Keep the whole recording")
                 }
                 Spacer()
+                Text("Click a clip to select it. Drag its yellow edges to trim it.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .controlSize(.small)
+            .background {
+                Button("Split", action: model.split)
+                    .keyboardShortcut("s", modifiers: [])
+                    .disabled(!model.canSplit)
+                    .opacity(0)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -804,7 +865,8 @@ private struct StudioTransport: View {
     }
 }
 
-/// The raw recording as a filmstrip, with yellow handles around the kept part and a draggable playhead.
+/// The raw recording as a filmstrip. Kept clips have a yellow frame with handles to trim each end, cut parts
+/// are dimmed, and the playhead can be dragged anywhere.
 private struct StudioTrimTrack: View {
     @ObservedObject var model: StudioEditorModel
     @State private var dragOrigin: Double?
@@ -818,6 +880,7 @@ private struct StudioTrimTrack: View {
             let x = { (seconds: Double) in handle + CGFloat(seconds / duration) * width }
             let seconds = { (location: CGFloat) in Double((location - handle) / width) * duration }
             let height = proxy.size.height
+            let clips = model.timeline.clips
             ZStack(alignment: .topLeading) {
                 filmstrip
                     .frame(width: width, height: height)
@@ -825,37 +888,54 @@ private struct StudioTrimTrack: View {
                     .offset(x: handle)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("track")).onChanged { value in
-                        model.seek(to: seconds(value.location.x))
+                        let time = seconds(value.location.x)
+                        if value.translation == .zero {
+                            model.selectedClip = model.clipIndex(at: time)
+                            if model.selectedClip != nil { model.selectedZoom = nil }
+                        }
+                        model.seek(to: time)
                     })
-                Color.black.opacity(0.55)
-                    .frame(width: max(0, x(model.trimStart) - handle), height: height)
-                    .offset(x: handle)
-                    .allowsHitTesting(false)
-                Color.black.opacity(0.55)
-                    .frame(width: max(0, x(duration) - x(model.trimEnd)), height: height)
-                    .offset(x: x(model.trimEnd))
-                    .allowsHitTesting(false)
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.yellow, lineWidth: 3)
-                    .frame(width: x(model.trimEnd) - x(model.trimStart) + handle * 2, height: height)
-                    .offset(x: x(model.trimStart) - handle)
-                    .allowsHitTesting(false)
-                trimHandle(leading: true, height: height)
-                    .offset(x: x(model.trimStart) - handle)
-                    .gesture(DragGesture().onChanged { value in
-                        let origin = dragOrigin ?? model.trimStart
-                        dragOrigin = origin
-                        model.setTrimStart(origin + Double(value.translation.width / width) * duration)
-                    }.onEnded { _ in dragOrigin = nil })
-                    .help("Drag to trim the start")
-                trimHandle(leading: false, height: height)
-                    .offset(x: x(model.trimEnd))
-                    .gesture(DragGesture().onChanged { value in
-                        let origin = dragOrigin ?? model.trimEnd
-                        dragOrigin = origin
-                        model.setTrimEnd(origin + Double(value.translation.width / width) * duration)
-                    }.onEnded { _ in dragOrigin = nil })
-                    .help("Drag to trim the end")
+                ForEach(Self.gaps(in: clips, duration: duration), id: \.start) { gap in
+                    Color.black.opacity(0.6)
+                        .frame(width: max(0, x(gap.end) - x(gap.start)), height: height)
+                        .offset(x: x(gap.start))
+                        .allowsHitTesting(false)
+                }
+                ForEach(clips.indices, id: \.self) { index in
+                    let clip = clips[index]
+                    let selected = model.selectedClip == index
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.yellow, lineWidth: 3)
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(Color.white, lineWidth: 2)
+                                    .padding(3)
+                            }
+                        }
+                        .frame(width: max(0, x(clip.end) - x(clip.start)), height: height)
+                        .offset(x: x(clip.start))
+                        .allowsHitTesting(false)
+                }
+                ForEach(clips.indices, id: \.self) { index in
+                    let clip = clips[index]
+                    trimHandle(leading: true, height: height)
+                        .offset(x: x(clip.start) - handle)
+                        .gesture(DragGesture().onChanged { value in
+                            let origin = dragOrigin ?? clip.start
+                            dragOrigin = origin
+                            model.setClipStart(index, origin + Double(value.translation.width / width) * duration)
+                        }.onEnded { _ in dragOrigin = nil })
+                        .help("Drag to trim the start of this clip")
+                    trimHandle(leading: false, height: height)
+                        .offset(x: x(clip.end))
+                        .gesture(DragGesture().onChanged { value in
+                            let origin = dragOrigin ?? clip.end
+                            dragOrigin = origin
+                            model.setClipEnd(index, origin + Double(value.translation.width / width) * duration)
+                        }.onEnded { _ in dragOrigin = nil })
+                        .help("Drag to trim the end of this clip")
+                }
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(.white)
                     .shadow(color: .black.opacity(0.5), radius: 2)
@@ -865,6 +945,18 @@ private struct StudioTrimTrack: View {
             }
             .coordinateSpace(name: "track")
         }
+    }
+
+    /// The cut parts of the recording, between and around the kept clips.
+    static func gaps(in clips: [StudioClip], duration: Double) -> [StudioClip] {
+        var gaps: [StudioClip] = []
+        var cursor = 0.0
+        for clip in clips {
+            if clip.start > cursor + 0.001 { gaps.append(StudioClip(start: cursor, end: clip.start)) }
+            cursor = max(cursor, clip.end)
+        }
+        if duration > cursor + 0.001 { gaps.append(StudioClip(start: cursor, end: duration)) }
+        return gaps
     }
 
     private var filmstrip: some View {
@@ -971,6 +1063,7 @@ private struct StudioZoomTrack: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 model.selectedZoom = zoom.id
+                model.selectedClip = nil
                 model.tab = .zoom
             }
             .help(zoom.auto ? "Smart Zoom. Drag to move, drag an edge to resize." : "Drag to move, drag an edge to resize.")
@@ -992,6 +1085,7 @@ private struct StudioZoomTrack: View {
             let origin = dragOrigin ?? zoom
             dragOrigin = origin
             model.selectedZoom = zoom.id
+            model.selectedClip = nil
             let delta = Double(value.translation.width) * scale
             let limit = model.sourceDuration
             var changed = origin

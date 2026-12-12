@@ -138,3 +138,42 @@ extension StudioEventLog {
     /// How long a click effect plays, in seconds.
     static let clickDuration = 0.45
 }
+
+/// Edits to the kept clips. Each returns the new clips, or nil when the edit isn't possible.
+extension StudioTimeline {
+    /// Splits the clip under `source` in two. Both halves have to be at least `minimum` long.
+    func splitting(at source: Double, minimum: Double) -> [StudioClip]? {
+        guard let index = clips.firstIndex(where: { source >= $0.start && source <= $0.end }) else { return nil }
+        let clip = clips[index]
+        guard source - clip.start >= minimum, clip.end - source >= minimum else { return nil }
+        var result = clips
+        result.replaceSubrange(index...index, with: [StudioClip(start: clip.start, end: source), StudioClip(start: source, end: clip.end)])
+        return result
+    }
+
+    /// Cuts a clip out. The last one can't go.
+    func deleting(_ index: Int) -> [StudioClip]? {
+        guard clips.count > 1, clips.indices.contains(index) else { return nil }
+        var result = clips
+        result.remove(at: index)
+        return result
+    }
+
+    /// Moves a clip's start, kept after the clip before it and at least `minimum` before its own end.
+    func settingStart(_ index: Int, to value: Double, minimum: Double) -> [StudioClip]? {
+        guard clips.indices.contains(index) else { return nil }
+        var result = clips
+        let floor = index > 0 ? clips[index - 1].end : 0
+        result[index].start = min(max(floor, value), clips[index].end - minimum)
+        return result
+    }
+
+    /// Moves a clip's end, kept before the clip after it, inside the recording and at least `minimum` past its start.
+    func settingEnd(_ index: Int, to value: Double, minimum: Double, sourceDuration: Double) -> [StudioClip]? {
+        guard clips.indices.contains(index) else { return nil }
+        var result = clips
+        let ceiling = index < clips.count - 1 ? clips[index + 1].start : sourceDuration
+        result[index].end = max(min(ceiling, value), clips[index].start + minimum)
+        return result
+    }
+}

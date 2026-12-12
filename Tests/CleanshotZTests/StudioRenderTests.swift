@@ -263,6 +263,20 @@ final class StudioExporterTests: XCTestCase {
     }
 
     @MainActor
+    func testExportsAroundACutInTheMiddle() async throws {
+        let project = try await makeProject()
+        let assets = try await StudioAssets.load(project)
+        var document = StudioProject(name: "Test", created: .now)
+        // Keeps 0–0.3 and 0.6–1: 0.7 seconds.
+        document.clips = [.init(start: 0, end: 0.3), .init(start: 0.6, end: 1)]
+        document.export.fps = 30
+        let output = folder.appendingPathComponent("cut.mp4")
+        try await StudioExporter.export(document, assets: assets, to: output)
+        let duration = try await AVURLAsset(url: output).load(.duration).seconds
+        XCTAssertEqual(duration, 0.7, accuracy: 0.1)
+    }
+
+    @MainActor
     func testCancelledExportLeavesNoFile() async throws {
         let project = try await makeProject()
         let assets = try await StudioAssets.load(project)
