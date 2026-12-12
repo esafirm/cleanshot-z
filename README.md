@@ -4,6 +4,10 @@
 
 Cleanshot Z is a macOS menu bar app for screenshots and screen recordings. Capture an area, a window, or a display, then copy, save, annotate, pin or restore it from Quick Preview and Capture History. Its interface follows CleanShot X.
 
+## Install
+
+Download the DMG from the latest release on GitHub and drag Cleanshot Z to Applications. The app isn't notarized, so the first time you open it, go to **System Settings → Privacy & Security** and click **Open Anyway**. After that it updates itself. Choose **Check for Updates…** from the menu bar to check now. See [docs/releasing.md](docs/releasing.md) for how releases are made.
+
 ## Build and run
 
 Use macOS 15 or later and Xcode 16 or later. Build and launch the app from the repository root.
@@ -74,6 +78,6 @@ Cleanshot Z starts at login by default. If it crashes or is force quit, it opens
 
 ## Development
 
-The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, AVKit for playback and editing, and Vision for text recognition. Run the tests with `swift test`.
+The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, AVKit for playback and editing, and Vision for text recognition. Run the tests with `swift test`. CI only checks that the app and tests compile. Updates use [Sparkle](https://sparkle-project.org).
 
 The build script reuses the local signing identity when its keychain is present in `~/Library/Application Support/Cleanshot Z/Signing`. Builds on a Mac without that keychain are ad hoc signed, so macOS may ask for screen recording permission after an update. The bundle ID changed from `com.framemark.capture` to `com.nolambda.cleanshotz`, so builds from before that change need the screen recording, camera and microphone permissions granted again. Settings carry over.

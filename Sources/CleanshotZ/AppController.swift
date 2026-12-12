@@ -78,6 +78,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private enum PullAxis { case vertical, horizontal }
     private var pullAxis: PullAxis?
     let history = CaptureHistory()
+    let updates = Updates()
     private var historyOverlay: HistoryOverlay?
     /// Area shape from the picker's aspect menu: "free", "fixed", or a ratio such as "16:9".
     @Published var selectionAspect: String {
@@ -501,6 +502,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         settings.target = self
         settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         menu.addItem(settings)
+        if updates.isAvailable {
+            menu.addItem(actionItem("Check for Updates…", symbol: "arrow.triangle.2.circlepath", action: #selector(checkForUpdates)))
+        }
         let quit = NSMenuItem(title: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
@@ -1040,6 +1044,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return !flag.cancelled
     }
 
+    @objc func checkForUpdates() { updates.checkForUpdates() }
     @objc func pauseRecording() { recording?.pause() }
     @objc func resumeRecording() { recording?.resume() }
     @objc func restartRecording() { recording?.restart() }

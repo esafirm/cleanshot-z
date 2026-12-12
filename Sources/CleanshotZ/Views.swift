@@ -586,6 +586,7 @@ struct SettingsView: View {
                 Text("A copy of every capture is kept so you can restore it to Quick Preview later.")
                     .foregroundStyle(.secondary)
             }
+            AboutSection(app: app, updates: app.updates)
         }
     }
 
@@ -1439,6 +1440,28 @@ private struct AfterCaptureTable: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
+        }
+    }
+}
+
+/// The version and update checks, at the bottom of General.
+private struct AboutSection: View {
+    let app: AppController
+    @ObservedObject var updates: Updates
+
+    var body: some View {
+        Section {
+            LabeledContent("Version") {
+                Text(Updates.version).foregroundStyle(.secondary).textSelection(.enabled)
+                if updates.isAvailable {
+                    Button("Check for Updates…", action: updates.checkForUpdates)
+                }
+            }
+            if updates.isAvailable {
+                Toggle("Check for updates automatically", isOn: $updates.automaticallyChecks)
+            }
+        } header: {
+            Text("About")
         }
     }
 }

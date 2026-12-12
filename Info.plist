@@ -43,5 +43,11 @@
     <string>Cleanshot Z records your microphone when you turn on Mic for a screen recording.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Cleanshot Z captures the screens and windows you choose for screenshots and recordings.</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/esafirm/cleanshot-z/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>Zc/6A9xS9QInT2stVqv2hpzialHUcQhLdO8yRT27jU0=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
 </dict>
 </plist>

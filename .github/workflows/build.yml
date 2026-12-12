@@ -1,0 +1,35 @@
+# Checks that the app and its tests compile. Tests only run when started by hand:
+# Actions → Build → Run workflow, with "Run the unit tests" ticked.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: Run the unit tests
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+      - name: Build the app and tests
+        run: swift build --build-tests
+      - name: Run the unit tests
+        if: ${{ inputs.run_tests }}
+        run: swift test --skip-build
