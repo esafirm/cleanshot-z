@@ -1101,6 +1101,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             var document = (try? StudioLibrary.loadProject(project)) ?? StudioProject(name: name, created: .now)
             document.addAutoZooms(events: assets.events, duration: assets.duration)
             try? StudioLibrary.save(document, to: StudioLibrary.document(project))
+            // Quick Access shares a video, whatever the project exports by default.
+            document.export.format = .mp4
             let url = availableFile("\(name).mp4", in: outputFolder)
             try await StudioExporter.export(document, assets: assets, to: url)
             return url

@@ -3,6 +3,7 @@ import CoreGraphics
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import VideoToolbox
 
 /// Shrinks captures toward a target size. `reduction` is the share of the original size to remove, 0.1 to 0.9.
 enum Compressor {
@@ -89,9 +90,12 @@ enum Compressor {
         var halfResolution = false
         var includeAudio = true
         var timeRange: CMTimeRange?
+        /// Encodes HEVC, which looks the same as H.264 at about two thirds of the size.
+        var hevc = false
     }
 
-    /// Re-encodes as H.264 MP4 at a bitrate aimed at the target size. Audio tracks (system and microphone)
+    /// Re-encodes as an H.264 or HEVC MP4 at a bitrate aimed at the target size, on the media engine when the Mac
+    /// has one for the size. Audio tracks (system and microphone)
     /// are mixed into one AAC track. Very low bitrates also lower the resolution so the picture stays readable.
     static func exportVideo(from source: URL, to destination: URL, options: VideoOptions) async throws {
         let reduction = options.reduction
@@ -106,7 +110,9 @@ enum Compressor {
         let audioBitrate = audioTracks.isEmpty ? 0.0 : 96_000
         // Fewer pixels need fewer bits for the same look.
         let sourceBitrate = Double(fileSize) * 8 / fullDuration * (options.halfResolution ? halfResolutionBitrate : 1)
-        let videoBitrate = max(200_000, sourceBitrate * (1 - reduction) - audioBitrate)
+        // Without a size target, HEVC keeps the look in fewer bits. With one, it spends the bits on a better look.
+        let efficiency = options.hevc && reduction == 0 ? hevcEfficiency : 1
+        let videoBitrate = max(200_000, (sourceBitrate * (1 - reduction) - audioBitrate) * efficiency)
         let fps = Double(frameRate > 0 ? frameRate : 30)
         var size = options.halfResolution ? CGSize(width: naturalSize.width / 2, height: naturalSize.height / 2) : naturalSize
         let bitsPerPixel = videoBitrate / (size.width * size.height * fps)
@@ -124,23 +130,7 @@ enum Compressor {
         videoOutput.alwaysCopiesSampleData = false
         reader.add(videoOutput)
 
-        let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(videoBitrate),
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoExpectedSourceFrameRateKey: Int(fps),
-            ],
-        ])
-        videoInput.transform = transform
-        videoInput.expectsMediaDataInRealTime = false
-        writer.add(videoInput)
-
-        var audio: (AVAssetReaderAudioMixOutput, AVAssetWriterInput)?
+        var audioOutput: AVAssetReaderAudioMixOutput?
         if !audioTracks.isEmpty {
             let output = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM,
@@ -152,19 +142,55 @@ enum Compressor {
                 AVLinearPCMIsNonInterleaved: false,
             ])
             reader.add(output)
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 48_000,
-                AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: Int(audioBitrate),
-            ])
-            input.expectsMediaDataInRealTime = false
-            writer.add(input)
-            audio = (output, input)
+            audioOutput = output
         }
 
-        guard reader.startReading() else { throw Failure.encoding(reader.error?.localizedDescription ?? "") }
-        guard writer.startWriting() else { throw Failure.encoding(writer.error?.localizedDescription ?? "") }
+        let video = videoSettings(width: width, height: height, bitrate: videoBitrate, fps: fps, hevc: options.hevc)
+        func startWriter(hardware: Bool) throws -> (AVAssetWriter, AVAssetWriterInput, AVAssetWriterInput?) {
+            try? FileManager.default.removeItem(at: destination)
+            let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
+            var settings = video
+            if hardware {
+                settings[AVVideoEncoderSpecificationKey] = [
+                    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true,
+                ]
+            }
+            guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
+                throw Failure.encoding("These export settings aren’t supported.")
+            }
+            let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+            videoInput.transform = transform
+            videoInput.expectsMediaDataInRealTime = false
+            writer.add(videoInput)
+            var audioInput: AVAssetWriterInput?
+            if audioOutput != nil {
+                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 48_000,
+                    AVNumberOfChannelsKey: 2,
+                    AVEncoderBitRateKey: Int(audioBitrate),
+                ])
+                input.expectsMediaDataInRealTime = false
+                writer.add(input)
+                audioInput = input
+            }
+            guard writer.startWriting() else { throw Failure.encoding(writer.error?.localizedDescription ?? "") }
+            return (writer, videoInput, audioInput)
+        }
+        let writer: AVAssetWriter, videoInput: AVAssetWriterInput, audioInput: AVAssetWriterInput?
+        do {
+            // The media engine encodes faster and keeps the CPU free.
+            (writer, videoInput, audioInput) = try startWriter(hardware: true)
+        } catch {
+            // Some Macs, and virtual machines, have no hardware encoder for this size or codec.
+            (writer, videoInput, audioInput) = try startWriter(hardware: false)
+        }
+        let audio = audioOutput.flatMap { output in audioInput.map { (output, $0) } }
+
+        guard reader.startReading() else {
+            writer.cancelWriting()
+            throw Failure.encoding(reader.error?.localizedDescription ?? "")
+        }
         writer.startSession(atSourceTime: options.timeRange?.start ?? .zero)
 
         async let videoDone: Void = pump(videoOutput, into: videoInput, label: "video")
@@ -179,6 +205,23 @@ enum Compressor {
         if writer.status != .completed {
             throw Failure.encoding(writer.error?.localizedDescription ?? "")
         }
+    }
+
+    /// The share of H.264's bitrate HEVC needs for the same look.
+    static let hevcEfficiency = 0.65
+
+    static func videoSettings(width: Int, height: Int, bitrate: Double, fps: Double, hevc: Bool) -> [String: Any] {
+        [
+            AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoScalingModeKey: AVVideoScalingModeResizeAspect,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: Int(bitrate),
+                AVVideoProfileLevelKey: hevc ? kVTProfileLevel_HEVC_Main_AutoLevel as String : AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey: Int(fps),
+            ],
+        ]
     }
 
     /// Copies samples from `output` into `input` until the output runs dry. `progress` gets each sample's time.

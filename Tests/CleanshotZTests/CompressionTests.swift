@@ -71,6 +71,21 @@ final class CompressionTests: XCTestCase {
         XCTAssertEqual(duration, 2, accuracy: 0.2)
     }
 
+    func testVideoExportCanEncodeHEVC() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("in.mp4"), output = folder.appendingPathComponent("out.mp4")
+        try await writeNoiseVideo(to: source)
+
+        var options = Compressor.VideoOptions()
+        options.hevc = true
+        try await Compressor.exportVideo(from: source, to: output, options: options)
+
+        let tracks = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)
+        let formats = try await XCTUnwrap(tracks.first).load(.formatDescriptions)
+        XCTAssertEqual(formats.first.map(CMFormatDescriptionGetMediaSubType), kCMVideoCodecType_HEVC)
+    }
+
     func testVideoExportTrimsAndHalvesResolution() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

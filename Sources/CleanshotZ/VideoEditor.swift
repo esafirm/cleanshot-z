@@ -21,6 +21,19 @@ final class VideoEditorModel: ObservableObject {
     @Published var reduction: Double
     @Published var halfResolution = false
     @Published var format: RecordingFormat = .video
+    /// Encodes HEVC instead of H.264 when saving a video.
+    @Published var hevc = false
+
+    enum SaveKind: Hashable { case h264, hevc, gif }
+
+    /// The format and codec as one choice, for the format picker.
+    var saveKind: SaveKind {
+        get { format == .gif ? .gif : (hevc ? .hevc : .h264) }
+        set {
+            format = newValue == .gif ? .gif : .video
+            hevc = newValue == .hevc
+        }
+    }
     @Published var includeAudio = true {
         didSet { player.isMuted = !includeAudio }
     }
@@ -45,7 +58,7 @@ final class VideoEditorModel: ObservableObject {
     var length: Double { end - start }
     var isTrimmed: Bool { start > 0.01 || end < duration - 0.01 }
     /// Nothing to re-encode: Save keeps the original file.
-    var isUnchanged: Bool { format == .video && !isTrimmed && !compresses && !halfResolution && (includeAudio || !hasAudio) }
+    var isUnchanged: Bool { format == .video && !hevc && !isTrimmed && !compresses && !halfResolution && (includeAudio || !hasAudio) }
 
     /// The export size before compression, used for the estimate in the compression popover.
     var uncompressedBytes: Int? {
@@ -57,6 +70,7 @@ final class VideoEditorModel: ObservableObject {
         options.reduction = compresses ? reduction : 0
         options.halfResolution = halfResolution
         options.includeAudio = includeAudio
+        options.hevc = hevc
         if isTrimmed {
             options.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                                             end: CMTime(seconds: end, preferredTimescale: 600))
@@ -173,7 +187,7 @@ final class VideoEditorWindow: NSObject, NSWindowDelegate {
         window.toolbar = NSToolbar()
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
-        window.minSize = CGSize(width: 720, height: 480)
+        window.minSize = CGSize(width: 860, height: 480)
         window.delegate = self
         window.contentView = NSHostingView(rootView: VideoEditorView(model: model, save: { [weak self] in self?.save() }))
         window.center()
@@ -274,27 +288,30 @@ private struct VideoEditorView: View {
                 Text(verbatim: "\(clock(model.start)) – \(clock(model.end))")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .fixedSize()
                 if model.isTrimmed {
                     Button("Reset", action: model.resetTrim)
                         .buttonStyle(.link)
                         .font(.callout)
+                        .fixedSize()
                         .help("Use the whole recording")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 10) {
-                Picker("Format", selection: $model.format) {
-                    Text("MP4").tag(RecordingFormat.video)
-                    Text("GIF").tag(RecordingFormat.gif)
+                Picker("Format", selection: $model.saveKind) {
+                    Text("MP4").tag(VideoEditorModel.SaveKind.h264)
+                    Text("HEVC").tag(VideoEditorModel.SaveKind.hevc)
+                    Text("GIF").tag(VideoEditorModel.SaveKind.gif)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("Save as a video, or as a looping GIF without sound")
+                .help("Save as an H.264 video, a smaller HEVC video, or a looping GIF without sound")
                 CompressionControl(enabled: $model.compresses, reduction: $model.reduction,
                                    originalBytes: model.uncompressedBytes,
-                                   note: "Re-encodes the video as H.264 at a lower bitrate.")
+                                   note: "Re-encodes the video as \(model.hevc ? "HEVC" : "H.264") at a lower bitrate.")
                     .fixedSize()
                     .disabled(model.format == .gif)
                 Picker("Resolution", selection: $model.halfResolution) {

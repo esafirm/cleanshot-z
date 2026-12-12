@@ -408,7 +408,7 @@ final class StudioEditorModel: ObservableObject {
 }
 
 /// The Studio editor: a live preview of the edited video, an inspector for the background and cursor, and
-/// trim handles. Edits save on their own. Export renders an MP4 into the capture folder.
+/// trim handles. Edits save on their own. Export renders an MP4 or a GIF into the capture folder.
 @MainActor
 final class StudioEditorWindow: NSObject, NSWindowDelegate {
     let project: URL
@@ -456,7 +456,7 @@ final class StudioEditorWindow: NSObject, NSWindowDelegate {
 
     private func export() {
         model.showsExport = false
-        model.startExport(to: destination("mp4")) { [weak self] result in
+        model.startExport(to: destination(model.project.export.format.fileExtension)) { [weak self] result in
             guard let self else { return }
             switch result {
             case let .success(url):
@@ -566,7 +566,7 @@ private struct StudioToolbar: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(model.assets == nil)
-                    .help("Export an MP4 to the capture folder (⌘E)")
+                    .help("Export an MP4 or a GIF to the capture folder (⌘E)")
                     .popover(isPresented: $model.showsExport, arrowEdge: .bottom) {
                         StudioExportPanel(model: model, export: export)
                     }
@@ -586,42 +586,60 @@ private struct StudioExportPanel: View {
             Text("Export").font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
-                    Text("Codec").foregroundStyle(.secondary)
-                    Picker("Codec", selection: model.binding(\.export.codec, undoable: false)) {
-                        ForEach(StudioExportSettings.Codec.allCases, id: \.self) { Text($0.label).tag($0) }
+                    Text("Format").foregroundStyle(.secondary)
+                    Picker("Format", selection: model.binding(\.export.format, undoable: false)) {
+                        ForEach(StudioExportSettings.Format.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                GridRow {
-                    Text("Resolution").foregroundStyle(.secondary)
-                    Picker("Resolution", selection: model.binding(\.export.resolution, undoable: false)) {
-                        ForEach(StudioExportSettings.Resolution.allCases, id: \.self) { Text($0.label).tag($0) }
+                if model.project.export.format == .mp4 {
+                    GridRow {
+                        Text("Codec").foregroundStyle(.secondary)
+                        Picker("Codec", selection: model.binding(\.export.codec, undoable: false)) {
+                            ForEach(StudioExportSettings.Codec.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .labelsHidden()
-                }
-                GridRow {
-                    Text("Frame rate").foregroundStyle(.secondary)
-                    Picker("Frame rate", selection: model.binding(\.export.fps, undoable: false)) {
-                        Text("30 fps").tag(30)
-                        Text("60 fps").tag(60)
+                    GridRow {
+                        Text("Resolution").foregroundStyle(.secondary)
+                        Picker("Resolution", selection: model.binding(\.export.resolution, undoable: false)) {
+                            ForEach(StudioExportSettings.Resolution.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                GridRow {
-                    Text("Quality").foregroundStyle(.secondary)
-                    Picker("Quality", selection: model.binding(\.export.quality, undoable: false)) {
-                        ForEach(StudioExportSettings.Quality.allCases, id: \.self) { Text($0.label).tag($0) }
+                    GridRow {
+                        Text("Frame rate").foregroundStyle(.secondary)
+                        Picker("Frame rate", selection: model.binding(\.export.fps, undoable: false)) {
+                            Text("30 fps").tag(30)
+                            Text("60 fps").tag(60)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    GridRow {
+                        Text("Quality").foregroundStyle(.secondary)
+                        Picker("Quality", selection: model.binding(\.export.quality, undoable: false)) {
+                            ForEach(StudioExportSettings.Quality.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
                 }
             }
             if let size = model.exportSize {
-                Text(verbatim: "\(Int(size.width)) × \(Int(size.height)) · \(model.project.export.codec.label) · \(StudioTransport.clock(model.timeline.duration))")
+                let kind = model.project.export.format == .gif
+                    ? "GIF · \(Int(GIFEncoder.defaultFrameRate)) fps" : model.project.export.codec.label
+                Text(verbatim: "\(Int(size.width)) × \(Int(size.height)) · \(kind) · \(StudioTransport.clock(model.timeline.duration))")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+            if model.project.export.format == .gif {
+                Text("A looping GIF without sound. Short clips make smaller files.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()

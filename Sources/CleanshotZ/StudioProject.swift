@@ -191,6 +191,13 @@ struct StudioBackground: Codable, Equatable {
 }
 
 struct StudioExportSettings: Codable, Equatable {
+    enum Format: String, Codable, CaseIterable {
+        case mp4, gif
+
+        var label: String { rawValue.uppercased() }
+        var fileExtension: String { rawValue }
+    }
+
     enum Codec: String, Codable, CaseIterable {
         case h264, hevc
 
@@ -234,6 +241,7 @@ struct StudioExportSettings: Codable, Equatable {
         }
     }
 
+    var format = Format.mp4
     var codec = Codec.h264
     var resolution = Resolution.original
     var fps = 60

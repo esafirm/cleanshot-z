@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import ImageIO
 import XCTest
 @testable import CleanshotZ
 
@@ -287,5 +288,44 @@ final class StudioExporterTests: XCTestCase {
             try await task.value
         } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @MainActor
+    func testExportsALoopingGIF() async throws {
+        let project = try await makeProject()
+        let assets = try await StudioAssets.load(project)
+        var document = StudioProject(name: "Test", created: .now)
+        document.export.format = .gif
+        let output = folder.appendingPathComponent("out.gif")
+        var reports: [Double] = []
+        let lock = NSLock()
+        try await StudioExporter.export(document, assets: assets, to: output) { value in
+            lock.withLock { reports.append(value) }
+        }
+
+        let gif = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetCount(gif), Int(GIFEncoder.defaultFrameRate), "One second at the GIF frame rate")
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(gif, 0, nil) as? [CFString: Any])
+        let size = StudioExporter.renderSize(document, video: CGSize(width: 320, height: 180))
+        XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, Int(size.width))
+        XCTAssertLessThanOrEqual(size.width, GIFEncoder.defaultMaxDimension)
+        XCTAssertEqual(lock.withLock { reports.last }, 1)
+        let leftovers = try FileManager.default.contentsOfDirectory(at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Studio GIF ") }
+        XCTAssertTrue(leftovers.isEmpty, "The video the GIF was made from is removed")
+    }
+
+    @MainActor
+    func testExportsHEVC() async throws {
+        let project = try await makeProject()
+        let assets = try await StudioAssets.load(project)
+        var document = StudioProject(name: "Test", created: .now)
+        document.export.codec = .hevc
+        document.export.fps = 30
+        let output = folder.appendingPathComponent("hevc.mp4")
+        try await StudioExporter.export(document, assets: assets, to: output)
+        let tracks = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)
+        let formats = try await XCTUnwrap(tracks.first).load(.formatDescriptions)
+        XCTAssertEqual(formats.first.map(CMFormatDescriptionGetMediaSubType), kCMVideoCodecType_HEVC)
     }
 }
