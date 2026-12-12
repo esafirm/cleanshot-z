@@ -11,10 +11,15 @@ Agreed in the interview on 2026-12-11.
 | Topic | Decision |
 | --- | --- |
 | Scope | All of it: Smart Zooms, smooth cursor, motion blur, backgrounds, advanced editing, cursor/keystroke/camera overlays after recording, hardware encoding, settings redesign. |
-| Relation to recording | **Separate mode.** Record Video and Record GIF stay as they are. A third row, "Record in Studio Mode", records raw footage plus data and opens the Studio editor. |
+| Relation to recording | **Separate mode.** Record Video and Record GIF stay as they are. A third row, "Record in Studio Mode", records raw footage plus data, then shows Quick Access with Edit in Studio. |
 | Smart Zooms | **Auto + editable.** Zooms are added on their own from clicks and typing. Each is a block on a zoom track that can be moved, resized, deleted or added by hand, with its own zoom level. |
 | Keystrokes | **Shortcuts only.** Studio logs key presses with ⌘, ⌃ or ⌥, plus named keys (Return, Esc, Tab, arrows). Plain typed characters are never stored. |
 | Projects | **Kept and re-editable.** A Studio recording is a project folder. Capture History reopens it in Studio. |
+| After recording | **Quick Access first**, not the editor. Quick Access gets an Edit in Studio action. |
+| GIF | **Studio exports GIF** as well as MP4. |
+| Window recordings | **Supported in phase 1**, along with area and display recordings. |
+| Project retention | **Separate limit**, "Keep Studio projects", independent of "Keep captures". |
+| Settings redesign | **Studio page and Advanced page only.** Existing pages keep their look. |
 | Delivery | This plan first, then phases below, one feature per commit. |
 
 ## What exists today
@@ -63,7 +68,7 @@ New `StudioRecording`, next to `Recording`. It reuses the segment and pause logi
 - **Camera.** The bubble keeps showing so the presenter sees themselves, but its window is left out of the `SCContentFilter`. An `AVCaptureMovieFileOutput` on the bubble's session writes `camera.mov`. It pauses and resumes with the screen. Its start offset against the screen is logged.
 - **Keystroke overlay window.** Not shown in Studio. Keys are drawn at export.
 - **Entry point.** A third panel under the recording options, "Record in Studio Mode", as in `docs/design-reference/img/screen-recording.png`. A shortcut for it goes in Shortcuts, plus `cleanshotz://record-studio`.
-- **After recording.** Opens the Studio editor (see open questions).
+- **After recording.** Shows Quick Access like other recordings, with an **Edit in Studio** action. Copy, Save and drag render the video first with the project defaults (background, auto zooms, cursor), so a Studio recording can be shared without opening the editor.
 
 ## Project format
 
@@ -79,6 +84,14 @@ New `StudioRecording`, next to `Recording`. It reuses the segment and pause logi
 | `thumbnail.png` | For history. |
 
 Exports go to the export folder like other recordings. `HistoryEntry.Kind` gets `.studio`, pointing at the project. Restore opens Studio. Deleting the entry deletes the project, not the exported files.
+
+**Retention.** Projects have their own limit, separate from "Keep captures":
+
+- **Settings → General → Keep Studio projects**, under Keep captures: 1 day, 1 week (default), 1 month or Forever. The row shows the space projects use, with a Clear… button.
+- Age counts from the last edit, so a project still being worked on isn't removed.
+- Pruning runs at launch and when the setting changes, like history today. It deletes the project folder and its history entry. Exported files stay where they were saved.
+- "Keep captures" no longer touches `.studio` entries, and turning history Off doesn't remove projects. They still show in Capture History, filtered under Recordings.
+- A project open in the editor is never pruned.
 
 ## Edit model
 
@@ -162,7 +175,7 @@ Settings already match the 5.0 sidebar style. The remaining work:
 
 Each phase builds, passes `swift test`, and gets checked on a live screen before the next. One commit per feature.
 
-1. **Studio capture.** Recording options row, `StudioRecording` (raw screen, event log, camera file, clock sync), project folder, history `.studio` kind, and a bare Studio window that plays `screen.mp4`.
+1. **Studio capture.** Recording options row, `StudioRecording` for area, display and window recordings (raw screen, event log, camera file, clock sync), project folder, history `.studio` kind, the "Keep Studio projects" limit and its picker, Quick Access with Edit in Studio, and a bare Studio window that plays `screen.mp4`.
 2. **Renderer, editor shell and export.** `StudioTimeline` time map, `StudioCompositor`, backgrounds, cursor from the log with size and click effects, trim, inspector, autosave, undo, `StudioExporter` with hardware H.264/HEVC. First version worth using.
 3. **Smooth cursor.**
 4. **Smart Zooms.** Auto generation, zoom track, viewport.
@@ -184,13 +197,5 @@ Each phase builds, passes `swift test`, and gets checked on a live screen before
 - **Clock sync.** If the first frame time is off, the cursor lags the screen. The render test should include a click on a known frame.
 - **`NSCursor.currentSystem`.** Not reliable for every app's custom cursors. Fallback is the arrow.
 - **Performance.** 4K at 60 fps with motion blur through Core Image. Keep the compositor on Metal, cache the background, and only accumulate moving layers. Preview can drop to half resolution while playing.
-- **Disk.** Raw 60 fps footage is large and projects are kept. History retention has to cover them.
+- **Disk.** Raw 60 fps footage is large and projects are kept. The separate "Keep Studio projects" limit covers them, and Settings shows how much space they use.
 - **Permissions.** Accessibility for keys, camera, microphone and screen recording as today. Studio works without Accessibility, just without keys and typing zooms.
-
-## Open questions
-
-1. After a Studio recording, open the editor directly (proposed) or show Quick Access first?
-2. Should projects follow the 30-day history retention, or have their own limit given their size?
-3. Settings redesign: is the Studio page plus an Advanced page enough, or is a wider pass wanted?
-4. Is GIF export from Studio wanted, or MP4 only?
-5. Window recordings in Studio: support in phase 1, or area and display only at first?
