@@ -1,6 +1,6 @@
 # Studio Mode plan
 
-Status: **phases 1 and 2 built**, not yet checked on a live screen. Phases 3 to 9 are still a plan.
+Status: **all nine phases built** and covered by unit and render tests. Not yet checked on a live screen, see `BACKLOG.md`. Where the build differs from the plan, the section says so under "As built".
 
 Studio Mode is the headline of CleanShot X 5.0 ("Introducing Studio Mode and a brand-new Video Editor"). It turns a plain screen recording into a polished video: Smart Zooms, a smooth cursor, motion blur, backgrounds, keystrokes and camera that can be changed after recording, cutting, and fast hardware export. This doc plans the Cleanshot Z version.
 
@@ -99,12 +99,12 @@ Exports go to the export folder like other recordings. `HistoryEntry.Kind` gets 
 
 ```
 clips:      [SourceRange]        kept parts of screen.mp4, in order (trim and cuts)
-zooms:      [ZoomBlock]          start, end (output time), scale, follow cursor or fixed point, auto or manual
+zooms:      [ZoomBlock]          start, end (source time), scale, follow cursor or stay still, auto or manual
 cursor:     size, smoothing, hide when idle, click effect (style, color, size), visible
 motionBlur: amount (0 = off)
 background: fill (BackgroundStyle.Fill), padding, corner radius, shadow, aspect (auto, 16:9, 1:1, 9:16, 4:3, 5:4)
 keystrokes: visible, position, size, dark or light
-camera:     visible, shape, size, position (corner or point)
+camera:     visible, shape, size, corner, mirrored
 export:     format (MP4, GIF), codec (H.264, HEVC), resolution, fps, quality
 ```
 
@@ -112,7 +112,7 @@ New projects take their defaults from Studio settings.
 
 `StudioTimeline` turns a project plus events into what each output frame needs. It's pure and unit tested:
 
-- **Time map.** Output time ↔ source time across clips. Zooms live in output time, so cutting a clip shifts or trims the blocks after it.
+- **Time map.** Output time ↔ source time across clips. Zooms live in source time, so a cut moves the blocks after it with no extra bookkeeping, and a block inside a cut part simply never shows.
 - **Cursor path.** Resample at output fps, then smooth (below). Clicks pin the path so a click lands where it really happened.
 - **Viewport.** Per frame crop rect of the screen (below).
 - **Overlays.** Visible key labels with fade, click effects with their animation phase.
@@ -133,9 +133,13 @@ The cursor is drawn from the log, not the video, so its size, click effect and s
 - **Edit.** A zoom track under the video track. Drag to move, drag edges to resize, Delete to remove, double-click empty space to add at the playhead. The inspector sets scale (1.25x to 4x) and follow cursor or fixed point (drag the point on the preview).
 - **Motion.** Ease in and out over 0.6s. While zoomed, the viewport follows the smoothed cursor with a dead zone (the middle 50% of the view), and its center moves along a spring so panning is smooth. The viewport is always clamped inside the screen.
 
+As built: typing bursts are 5 or more presses with gaps of at most 1s, giving a block from 0.5s before to 1s after. Blocks within 0.3s of each other merge, and the shortest block is 1s. The ease happens inside the block, not before it. "Follow cursor" or "Stay still" replaces the dragged fixed point. The default level and whether Smart Zooms are added at all come from Settings → Studio.
+
 ### Motion blur
 
 When the viewport or cursor moves between frames, render that layer at 4 to 8 sub-frame times across a shutter angle and average them. Frames with no movement cost nothing extra. The Amount slider sets the shutter angle. The cursor alone can use cheap smears (drawing it at sub-frame positions with lower alpha) if full accumulation is too slow.
+
+As built: the whole composed frame (screen, backdrop and cursor) is averaged, since the zoom moves all of them together. The shutter is open for up to 1/30s at full amount, and the frame gets one moment per 4 canvas pixels of travel of the screen corners or the cursor, 2 to 12 moments. Overlays (keys, camera) are drawn after, so they stay sharp. Default amount is 50%, set in the Zoom tab.
 
 ### Advanced editing
 
@@ -147,6 +151,8 @@ The video track shows the filmstrip with clips. Split at playhead (S, or ⌘B), 
 - **Keystrokes.** Labels from the log in a pill near the bottom, using `KeystrokeView`'s look. Position, size, dark or light.
 - **Camera.** Drawn from `camera.mov` in sync. Shape (circle, rounded square, rectangle), size, corner or a dragged point, visible. Hiding the camera for parts of the video is not planned for v1.
 
+As built: the camera sits in one of the four corners, with a Mirror toggle. Dragging it to a free point is left out. Its shape and size start out matching the bubble seen while recording.
+
 ### Export and hardware encoding
 
 - `StudioExporter`: `AVMutableComposition` of the kept clips (screen, audio, camera tracks) → `AVAssetReaderVideoCompositionOutput` with the compositor → `AVAssetWriter`.
@@ -155,12 +161,16 @@ The video track shows the filmstrip with clips. Split at playhead (S, or ⌘B), 
 - `Compressor.exportVideo` gets the same hardware spec and an HEVC option, so the standard editor speeds up too.
 - Progress shows in the editor and export can be cancelled.
 
+As built: a Studio GIF renders a 720p, 30 fps MP4 to a temporary file first, then `GIFEncoder` turns it into a 15 fps GIF up to 1000 pixels wide. The standard video editor offers MP4, HEVC and GIF in one picker. A new recording always renders to MP4 for Quick Access, even when the project exports GIF by default.
+
 ### Settings redesign
 
 Settings already match the 5.0 sidebar style. The remaining work:
 
 - A **Studio** page with project defaults: background, padding, cursor size and smoothing, auto zoom on or off and default scale, motion blur, keystrokes, camera, export preset.
 - Bring the page list closer to 5.0: **Advanced** page for rarely used options, About pinned at the bottom of the sidebar. Cloud stays out (see `BACKLOG.md`).
+
+As built: Settings → Studio holds the defaults above plus "Keep Studio projects", moved from General. Advanced holds the compression default, video details, a link to the projects folder, and About at the bottom of the page rather than the sidebar.
 
 ## Editor window
 
@@ -173,14 +183,15 @@ Settings already match the 5.0 sidebar style. The remaining work:
 
 ## Phases
 
-Each phase builds, passes `swift test`, and gets checked on a live screen before the next. One commit per feature.
+Each phase builds and passes `swift test`. One commit per feature. Live checks are collected in `BACKLOG.md`.
 
 1. **Studio capture.** Recording options row, `StudioRecording` for area, display and window recordings (raw screen, event log, camera file, clock sync), project folder, history `.studio` kind, the "Keep Studio projects" limit and its picker, Quick Access with Edit in Studio, and a bare Studio window that plays `screen.mp4`.
 2. **Renderer, editor shell and export.** `StudioTimeline` time map, `StudioCompositor`, backgrounds, cursor from the log with size and click effects, trim, inspector, autosave, undo, `StudioExporter` with hardware H.264/HEVC. First version worth using.
-   Built with an inspector for Background and Cursor, the aspect preset in the title bar, and trim on a filmstrip of the raw recording (source time, so phase 5 may move it to output time). A new recording renders with the defaults into the capture folder before Quick Access shows, so Play, Copy, Show in Finder and drag use the rendered video. An export from the editor takes the place of that card in Quick Access. Hide when idle moves to phase 3 with smoothing.
+   Built with an inspector for Background and Cursor, the aspect preset in the title bar, and trim on a filmstrip of the raw recording (source time, which phase 5 kept). A new recording renders with the defaults into the capture folder before Quick Access shows, so Play, Copy, Show in Finder and drag use the rendered video. An export from the editor takes the place of that card in Quick Access. Hide when idle moves to phase 3 with smoothing.
 3. **Smooth cursor.**
 4. **Smart Zooms.** Auto generation, zoom track, viewport.
 5. **Advanced editing.** Split and delete clips, zooms follow cuts.
+   Built on the source timeline: the tracks always show the whole recording, with cut parts dimmed, so nothing rescales while you drag. Each clip has its own trim handles.
 6. **Keystroke and camera overlays.**
 7. **Motion blur.**
 8. **Hardware encoding in the standard editor**, and GIF export from Studio.
