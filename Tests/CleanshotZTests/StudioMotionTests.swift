@@ -281,3 +281,78 @@ final class StudioClipEditTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(timeline.settingStart(0, to: -2, minimum: 0.3))[0].start, 0)
     }
 }
+
+final class StudioMotionBlurTests: XCTestCase {
+    /// A 200×100 red recording with a 10 pixel green cursor that rests at point (10, 25), then dashes to (90, 25)
+    /// between 1 and 1.2 seconds.
+    private func state(blur: Double, zooms: [StudioZoom] = [], dash: Bool = true) -> StudioRenderState {
+        var project = StudioProject(name: "Test", created: .now)
+        project.background = StudioBackground(visible: true, fill: .solid(3), padding: 0.1, cornerRadius: 0, shadow: false, aspect: .auto)
+        project.cursor.size = 1
+        project.cursor.smoothing = 0
+        project.motionBlur = blur
+        project.zooms = zooms
+        var events = StudioEventLog(width: 100, height: 50, scale: 2)
+        events.cursor = dash ? [.init(t: 0, x: 10, y: 25), .init(t: 1, x: 10, y: 25), .init(t: 1.2, x: 90, y: 25)]
+            : [.init(t: 0, x: 10, y: 25)]
+        events.cursorShapes = [.init(t: 0, id: "dot")]
+        let sprite = StudioCursorSprite(image: CIImage(color: .green).cropped(to: CGRect(x: 0, y: 0, width: 10, height: 10)),
+                                        size: CGSize(width: 5, height: 5), hotspot: .zero)
+        return StudioRenderState(project: project, video: CGSize(width: 200, height: 100), duration: 3, events: events,
+                                 cursors: ["dot": sprite], arrow: nil, wallpaper: nil, box: (3840, 2160))
+    }
+
+    /// Pixels in the frame with any green, and with nearly only green.
+    private func green(_ state: StudioRenderState, at time: Double) throws -> (touched: Int, solid: Int) {
+        let frame = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let size = state.layout.renderSize
+        let image = try XCTUnwrap(CIContext().createCGImage(state.render(screen: frame, outputTime: time),
+                                                            from: CGRect(origin: .zero, size: size),
+                                                            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)))
+        let width = image.width, height = image.height
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var touched = 0, solid = 0
+        for index in stride(from: 0, to: data.count, by: 4) {
+            if data[index + 1] > 40 { touched += 1 }
+            if data[index + 1] > 230, data[index] < 30 { solid += 1 }
+        }
+        return (touched, solid)
+    }
+
+    func testStillFramesDrawOnce() {
+        let still = state(blur: 1)
+        XCTAssertEqual(still.blurSamples(outputTime: 0.5, source: 0.5), 1, "Nothing moves before the dash")
+        XCTAssertEqual(still.blurSamples(outputTime: 2.5, source: 2.5), 1, "Nothing moves after the dash")
+    }
+
+    func testAFastCursorTakesMoreMoments() {
+        let samples = state(blur: 1).blurSamples(outputTime: 1.1, source: 1.1)
+        XCTAssertGreaterThan(samples, 2)
+        XCTAssertLessThanOrEqual(samples, StudioRenderState.maxBlurSamples)
+        XCTAssertEqual(state(blur: 0).blurSamples(outputTime: 1.1, source: 1.1), 1, "Off draws once")
+        XCTAssertLessThanOrEqual(state(blur: 0.2).blurSamples(outputTime: 1.1, source: 1.1), samples,
+                                 "Less blur keeps the shutter open for less time")
+    }
+
+    func testAZoomMoveBlursButAHeldZoomDoesNot() {
+        let zoomed = state(blur: 1, zooms: [StudioZoom(start: 1, end: 3, scale: 2)], dash: false)
+        // The zoom ramps in over its first 0.6 seconds.
+        XCTAssertGreaterThan(zoomed.blurSamples(outputTime: 1.3, source: 1.3), 1, "Zooming in moves the screen")
+        XCTAssertEqual(zoomed.blurSamples(outputTime: 2, source: 2), 1, "A held zoom on a still cursor is still")
+    }
+
+    func testTheDashingCursorSmears() throws {
+        let sharp = try green(state(blur: 0), at: 1.1)
+        let blurred = try green(state(blur: 1), at: 1.1)
+        XCTAssertGreaterThan(sharp.solid, 0, "The sharp cursor is solid green")
+        XCTAssertGreaterThan(blurred.touched, sharp.touched, "Blur spreads the cursor along its path")
+        XCTAssertLessThan(blurred.solid, sharp.solid, "Blur thins the cursor out")
+        let still = try green(state(blur: 1), at: 0.5)
+        let stillSharp = try green(state(blur: 0), at: 0.5)
+        XCTAssertEqual(still.touched, stillSharp.touched, "A resting cursor stays sharp")
+    }
+}

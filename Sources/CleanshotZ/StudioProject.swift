@@ -19,6 +19,8 @@ struct StudioProject: Codable, Equatable {
     var autoZoomed = false
     var keystrokes = StudioKeystrokeStyle()
     var camera = StudioCameraStyle()
+    /// 0 is off, 1 is the most blur on zoom moves and a fast cursor.
+    var motionBlur = 0.5
     var export = StudioExportSettings()
 }
 

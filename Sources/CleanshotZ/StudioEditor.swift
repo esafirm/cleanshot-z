@@ -843,6 +843,19 @@ private struct StudioInspector: View {
                     .help("Replace the Smart Zooms with new ones. Zooms you added or changed stay.")
             }
         }
+        Divider()
+        section("Motion blur") {
+            HStack {
+                Slider(value: model.binding(\.motionBlur), in: 0...1)
+                Text(model.project.motionBlur < 0.01 ? "Off" : "\(Int((model.project.motionBlur * 100).rounded()))%")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+            }
+            Text("Blurs zoom moves and a fast cursor.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder

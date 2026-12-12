@@ -115,6 +115,10 @@ final class StudioRenderState: @unchecked Sendable {
     let cursorPath: StudioCursorPath
     let viewport: StudioCamera
     let overlays: StudioOverlays
+    /// 0 turns motion blur off. 1 keeps the shutter open for the longest time, `shutter`.
+    let motionBlur: Double
+    /// The recording's length, in seconds.
+    let sourceDuration: Double
     private let sprites: [String: StudioCursorSprite]
     private let arrow: StudioCursorSprite?
     private let backdrop: CIImage
@@ -124,11 +128,19 @@ final class StudioRenderState: @unchecked Sendable {
     /// The diameter of a click effect at size 1, in points.
     static let clickDiameter = 44.0
     private static let spritePixels = 256.0
+    /// How long the shutter stays open at full motion blur, in seconds.
+    static let shutter = 1.0 / 30
+    /// The most moments averaged into one frame.
+    static let maxBlurSamples = 12
+    /// How far something may move, in canvas pixels, between two averaged moments.
+    static let blurStep = 4.0
 
     init(project: StudioProject, video: CGSize, duration: Double, events: StudioEventLog,
          cursors: [String: StudioCursorSprite], arrow: StudioCursorSprite?, wallpaper: CGImage?, box: (Double, Double),
          cameraSize: CGSize? = nil) {
         timeline = StudioTimeline(clips: project.clips, sourceDuration: duration)
+        sourceDuration = duration
+        motionBlur = min(max(project.motionBlur, 0), 1)
         layout = StudioLayout(video: video, background: project.background, box: box)
         self.video = video
         pointScale = events.width > 0 ? video.width / events.width : 1
@@ -168,13 +180,58 @@ final class StudioRenderState: @unchecked Sendable {
 
     /// The finished frame at `outputTime`, given the recording's frame and the camera's frame for that time.
     func render(screen frame: CIImage, camera: CIImage? = nil, outputTime: Double) -> CIImage {
-        let image = compose(frame, outputTime: outputTime)
-        return overlays.draw(over: image, source: timeline.sourceTime(output: outputTime), events: events, camera: camera)
+        let source = timeline.sourceTime(output: outputTime)
+        let samples = blurSamples(outputTime: outputTime, source: source)
+        var image: CIImage
+        if samples > 1 {
+            // Motion blur: the same recording frame seen at moments spread over the open shutter, averaged.
+            // Frames that don't move draw once.
+            let open = Self.shutter * motionBlur, weight = 1 / Double(samples)
+            image = .empty()
+            for index in 0..<samples {
+                let offset = open * (Double(index) / Double(samples - 1) - 0.5)
+                let moment = min(max(source + offset, 0), sourceDuration)
+                let sample = Self.faded(compose(frame, outputTime: max(outputTime + offset, 0), source: moment), weight)
+                image = index == 0 ? sample
+                    : sample.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: image])
+            }
+            image = image.cropped(to: CGRect(origin: .zero, size: layout.renderSize))
+        } else {
+            image = compose(frame, outputTime: outputTime, source: source)
+        }
+        return overlays.draw(over: image, source: source, events: events, camera: camera)
+    }
+
+    /// How many moments to average for the frame at `outputTime`: 1 when nothing moves enough to blur.
+    /// Counts how far the zoomed screen's corners and the cursor travel while the shutter is open.
+    func blurSamples(outputTime: Double, source: Double) -> Int {
+        guard motionBlur > 0.001 else { return 1 }
+        let half = Self.shutter * motionBlur / 2
+        let before = viewport.transform(at: max(outputTime - half, 0)), after = viewport.transform(at: outputTime + half)
+        let screen = layout.screen
+        var travel = 0.0
+        for corner in [CGPoint(x: screen.minX, y: screen.minY), CGPoint(x: screen.maxX, y: screen.minY),
+                       CGPoint(x: screen.minX, y: screen.maxY), CGPoint(x: screen.maxX, y: screen.maxY)] {
+            travel = max(travel, Self.distance(corner.applying(before), corner.applying(after)))
+        }
+        if cursor.visible, let from = cursorPath.position(at: max(source - half, 0)),
+           let to = cursorPath.position(at: min(source + half, sourceDuration)) {
+            let unit = pointScale * layout.screen.width / video.width
+            travel = max(travel, Self.distance(point(x: from.x, y: from.y, unit: unit).applying(before),
+                                               point(x: to.x, y: to.y, unit: unit).applying(after)))
+        }
+        guard travel >= Self.blurStep else { return 1 }
+        // One moment more than the gaps between them, so the first and last ends of the shutter both count.
+        return min(Self.maxBlurSamples, Int((travel / Self.blurStep).rounded(.up)) + 1)
+    }
+
+    private static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
+        hypot(a.x - b.x, a.y - b.y)
     }
 
     /// One frame: the screen and cursor seen through the zoom at `outputTime`, over the backdrop.
-    private func compose(_ frame: CIImage, outputTime: Double) -> CIImage {
-        let source = timeline.sourceTime(output: outputTime)
+    /// `source` is the recording time for the cursor and clicks.
+    private func compose(_ frame: CIImage, outputTime: Double, source: Double) -> CIImage {
         let (level, _) = viewport.view(at: outputTime)
         let zoomed = level > 1.0001
         let zoom = zoomed ? viewport.transform(at: outputTime) : .identity
