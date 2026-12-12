@@ -2,7 +2,8 @@ import AppKit
 import AVFoundation
 
 /// The floating camera bubble shown while recording, like CleanShot's webcam overlay.
-/// Unlike the rest of the app's windows, it's included in display recordings.
+/// Unlike the rest of the app's windows, it's included in display recordings, except in Studio Mode,
+/// where the camera is recorded to its own file instead.
 @MainActor
 final class CameraBubble: NSObject {
     enum Shape: String, CaseIterable { case circle = "Circle", square = "Square" }
@@ -12,6 +13,9 @@ final class CameraBubble: NSObject {
     }
 
     private let session = AVCaptureSession()
+    /// Starting, stopping and recording all run here, in order, off the main thread.
+    private let queue = DispatchQueue(label: "Camera session", qos: .userInitiated)
+    private var recorder: CameraRecorder?
     private let panel: CameraPanel
     private let view: CameraView
     private var shape: Shape {
@@ -46,13 +50,35 @@ final class CameraBubble: NSObject {
         panel.setFrameOrigin(CGPoint(x: area.maxX - side - 28, y: area.minY + 28))
         panel.fadeIn()
         let session = session
-        DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
+        queue.async { session.startRunning() }
     }
 
     func close() {
         panel.orderOut(nil)
         let session = session
-        DispatchQueue.global(qos: .userInitiated).async { session.stopRunning() }
+        queue.async { session.stopRunning() }
+    }
+
+    /// Records the camera to `url`, without sound. Returns false when it's already recording.
+    func startRecording(to url: URL) -> Bool {
+        guard recorder == nil else { return false }
+        let recorder = CameraRecorder(session: session, queue: queue)
+        self.recorder = recorder
+        recorder.start(to: url)
+        return true
+    }
+
+    func pauseRecording() { recorder?.pause() }
+    func resumeRecording() { recorder?.resume() }
+
+    /// Host clock time when the camera file started, once it has.
+    var recordingStart: Double? { recorder?.startTime }
+
+    /// Finishes the camera file. Returns the file, or nil when nothing was recorded.
+    func stopRecording() async -> URL? {
+        guard let recorder else { return nil }
+        self.recorder = nil
+        return await recorder.stop()
     }
 
     private func layout() {
@@ -144,5 +170,87 @@ private final class CameraView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         guard let menu = menuProvider?() else { return }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+}
+
+/// Writes the camera session to a movie file for Studio Mode. Session changes run on the session's queue.
+private final class CameraRecorder: NSObject, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
+    private let session: AVCaptureSession
+    private let queue: DispatchQueue
+    private let output = AVCaptureMovieFileOutput()
+    private let lock = NSLock()
+    private var started: Double?
+    private var finished: CheckedContinuation<URL?, Never>?
+    private var result: URL??
+
+    init(session: AVCaptureSession, queue: DispatchQueue) {
+        self.session = session
+        self.queue = queue
+    }
+
+    var startTime: Double? { lock.withLock { started } }
+
+    func start(to url: URL) {
+        queue.async { [self] in
+            session.beginConfiguration()
+            let added = session.canAddOutput(output)
+            if added { session.addOutput(output) }
+            session.commitConfiguration()
+            guard added else {
+                complete(nil)
+                return
+            }
+            // The session may still be starting. The output waits for it.
+            output.startRecording(to: url, recordingDelegate: self)
+        }
+    }
+
+    func pause() { queue.async { [self] in if output.isRecording { output.pauseRecording() } } }
+    func resume() { queue.async { [self] in if output.isRecordingPaused { output.resumeRecording() } } }
+
+    /// Finishes the file and detaches the output. Gives up after a few seconds.
+    func stop() async -> URL? {
+        let url = await withCheckedContinuation { (continuation: CheckedContinuation<URL?, Never>) in
+            lock.withLock {
+                if let result {
+                    continuation.resume(returning: result)
+                } else {
+                    finished = continuation
+                }
+            }
+            queue.async { [self] in
+                if output.isRecording { output.stopRecording() } else if startTime == nil { complete(nil) }
+            }
+            queue.asyncAfter(deadline: .now() + 5) { [self] in complete(nil) }
+        }
+        queue.async { [self] in
+            session.beginConfiguration()
+            session.removeOutput(output)
+            session.commitConfiguration()
+        }
+        return url
+    }
+
+    private func complete(_ url: URL?) {
+        let continuation: CheckedContinuation<URL?, Never>? = lock.withLock {
+            guard result == nil else { return nil }
+            result = .some(url)
+            defer { finished = nil }
+            return finished
+        }
+        continuation?.resume(returning: url)
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        let now = CACurrentMediaTime()
+        lock.withLock { if started == nil { started = now } }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL,
+                    from connections: [AVCaptureConnection], error: (any Error)?) {
+        // An error can still leave a playable file, for example when the session stopped first.
+        let size = (try? outputFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let usable = error == nil || ((error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool ?? false)
+        complete(usable && size > 0 ? outputFileURL : nil)
     }
 }

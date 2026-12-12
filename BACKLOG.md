@@ -21,6 +21,7 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Quick Preview stack gestures.** Tested only with scroll events handed straight to the panel, so a real trackpad swipe reaching the panel is unchecked. With a few captures stacked: slide down to fold into the tab and slide up or click to bring it back, swipe a card toward the screen edge to close it, then swipe again without moving the pointer to close the card that slid under it. Check that the 60pt fold and 80pt close distances feel right, and the slide, fold and close animations.
 - **Pinned screenshots.** Drag, zoom and the right-click menu.
 - **History.** Restoring videos, including a recording saved to another drive, which is linked instead of copied. Also the after-capture actions.
+- **Studio recording.** Cursor, clicks and keys line up with the video in `events.json`, also after a pause and a restart. The camera bubble stays out of `screen.mp4` and `camera.mov` starts at the logged offset. Window recordings follow the window when it moves. Restoring a Studio entry from History opens the Studio window.
 - **Size fields.** The capture bar and recording options show pixels, and typing a size gives the matching area on Retina and non-Retina screens.
 - **Animations.** Open and close of Quick Preview, the capture bar, history, pins, toasts, countdown, recording controls and options, scrolling capture and the camera bubble.
 - **Annotate.** Responsiveness and the background shadow on a 5K screenshot.

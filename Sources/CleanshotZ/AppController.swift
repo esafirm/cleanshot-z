@@ -56,6 +56,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             if historyRetention < 0 { history.clear() }
         }
     }
+    /// Days to keep Studio projects after their last edit. Zero keeps them forever.
+    @Published var studioRetention: Int {
+        didSet {
+            defaults.set(studioRetention, forKey: "studioRetention")
+            pruneStudio()
+        }
+    }
     @Published var afterCapture: AfterCaptureSettings {
         didSet { defaults.set(try? JSONEncoder().encode(afterCapture), forKey: "afterCapture") }
     }
@@ -131,6 +138,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var quickLookURL: URL?
     private var selection: Selection?
     private var recording: Recording?
+    /// The event log and camera file of a Studio recording in progress.
+    private var studio: StudioSession?
+    private var studioWindows: [StudioWindow] = []
     private var captureInProgress = false
     private var requestedPermission = false
     private var quitAfterRecording = false
@@ -179,6 +189,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         freezeScreen = UserDefaults.standard.bool(forKey: "freezeScreen")
         showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
         historyRetention = UserDefaults.standard.object(forKey: "historyRetention") as? Int ?? 30
+        studioRetention = UserDefaults.standard.object(forKey: "studioRetention") as? Int ?? 7
         afterCapture = UserDefaults.standard.data(forKey: "afterCapture")
             .flatMap { try? JSONDecoder().decode(AfterCaptureSettings.self, from: $0) } ?? AfterCaptureSettings()
         previewOnRight = UserDefaults.standard.bool(forKey: "previewOnRight")
@@ -200,6 +211,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         shortcuts.onPress = { [weak self] action in self?.perform(action) }
         history.prune(keepingDays: historyRetention)
+        pruneStudio()
         refreshShortcuts()
         // Turning the macOS shortcuts off in System Settings frees the keys, so check again when the user comes back.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -499,6 +511,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if recordingPhase == nil {
             menu.addItem(.separator())
             menu.addItem(menuItem(for: .record))
+            menu.addItem(menuItem(for: .recordStudio))
         }
 
         menu.addItem(.separator())
@@ -560,6 +573,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     private func recordingDidChange() {
         recordingPhase = recording?.phase
+        studio?.recordingChanged(to: recording?.phase)
         recordingTimer?.invalidate()
         recordingTimer = nil
         if recordingPhase == .recording {
@@ -600,7 +614,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     private func perform(_ action: Action) {
-        if action == .record, let recording {
+        if action == .record || action == .recordStudio, let recording {
             recording.stop()
             return
         }
@@ -612,6 +626,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         switch action {
         case .picker: showPicker()
         case .record: begin(.area, purpose: .recording)
+        case .recordStudio:
+            begin(.area, purpose: .recording)
+            confirmModel.primary = .studio
         case .previousArea: capturePreviousArea()
         case .ocr: begin(.area, purpose: .ocr)
         case .scrolling: begin(.area, purpose: .scrolling)
@@ -628,6 +645,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func begin(_ action: Action, purpose: CapturePurpose = .screenshot, coverReady: Bool = false) {
         closePicker()
         guard !captureInProgress, selection == nil, purpose != .recording || recording == nil, checkPermission() else { return }
+        // The Studio shortcut sets this again right after.
+        confirmModel.primary = .video
         if hideDesktopIcons, !coverReady, !desktopCover.isShown {
             captureInProgress = true
             Task {
@@ -669,10 +688,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 guard let self, let selection else { return }
                 self.showConfirmPanel(for: result, selection: selection, purpose: purpose)
             }
-            selection.onSubmit = { [weak self, weak selection] alternate in
-                guard let selection, let result = selection.confirmed else { return }
-                self?.nextRecordingFormat = alternate ? .gif : .video
-                selection.complete(result)
+            selection.onSubmit = { [weak self, weak selection] modifiers in
+                guard let self, let selection else { return }
+                self.submitRecording(RecordingFormat(modifiers: modifiers, primary: self.confirmModel.primary), selection: selection)
             }
         }
         guard selection.show() else {
@@ -812,6 +830,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var confirmPanel: CapturePanel?
     private var nextRecordingFormat: RecordingFormat = .video
 
+    private func submitRecording(_ format: RecordingFormat, selection: Selection) {
+        guard let result = selection.confirmed else { return }
+        nextRecordingFormat = format
+        selection.complete(result)
+    }
+
     /// Shows the recording options (or scrolling start) under the confirmed area, above the overlay.
     private func showConfirmPanel(for result: SelectionResult?, selection: Selection, purpose: CapturePurpose) {
         guard let result else {
@@ -823,7 +847,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         confirmModel.size = frame.size
         confirmModel.scale = result.screen.backingScaleFactor
         confirmModel.isWindow = result.area == nil
-        confirmModel.onSubmit = { [weak selection] alternate in selection?.submit(alternate: alternate) }
+        confirmModel.onSubmit = { [weak self, weak selection] format in
+            guard let selection else { return }
+            self?.submitRecording(format, selection: selection)
+        }
         confirmModel.onResize = { [weak selection] size in selection?.resizeConfirmed(to: size) }
         confirmModel.onWholeScreen = { [weak selection] in selection?.confirmWholeScreen() }
 
@@ -839,7 +866,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         panel.onKey = { [weak selection] event in
             switch Int(event.keyCode) {
             case kVK_Escape: selection?.complete(nil)
-            case kVK_Return, kVK_ANSI_KeypadEnter: selection?.submit(alternate: event.modifierFlags.contains(.option))
+            case kVK_Return, kVK_ANSI_KeypadEnter: selection?.submit(modifiers: event.modifierFlags)
             default: return false
             }
             return true
@@ -934,33 +961,60 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     private func startRecording(_ source: CaptureSource, screen: NSScreen?, format: RecordingFormat = .video) {
+        let filename = captureFilename("Recording", extension: "mp4")
+        // A Studio recording saves its raw screen into a new project folder.
+        var project: URL?
+        if format == .studio {
+            do {
+                project = try StudioLibrary.newProject()
+            } catch {
+                releaseDesktopCover()
+                showSaveError("Couldn’t start the Studio recording", error)
+                return
+            }
+        }
         // A GIF records to a temporary video first, then converts it when the recording stops.
         let folder = format == .gif ? FileManager.default.temporaryDirectory : outputFolder
-        let url = availableFile(captureFilename("Recording", extension: "mp4"), in: folder)
-        let options = RecordingOptions(systemAudio: systemAudio && format == .video, microphone: microphone && format == .video,
+        let url = project.map(StudioLibrary.screen) ?? availableFile(filename, in: folder)
+        let options = RecordingOptions(systemAudio: systemAudio && format != .gif, microphone: microphone && format != .gif,
                                        showsCursor: showsCursor, showsClicks: showsClicks,
-                                       hidesNotifications: hidesNotifications)
+                                       hidesNotifications: hidesNotifications, studio: format == .studio)
         captureInProgress = true
-        Task {
+        Task { [self] in
             var options = options
             if options.microphone, !(await deviceAllowed(.audio)) { options.microphone = false }
-            if camera, await deviceAllowed(.video) { showCamera(in: recordingArea(source, screen: screen)) }
-            if keystrokes != .off, case .display = source { showKeystrokes(in: recordingArea(source, screen: screen)) }
+            // Studio records the camera to its own file, so the bubble stays out of the screen recording.
+            if camera, await deviceAllowed(.video) { showCamera(in: recordingArea(source, screen: screen), inCapture: project == nil) }
+            if project == nil, keystrokes != .off, case .display = source { showKeystrokes(in: recordingArea(source, screen: screen)) }
             let proceed = await countdown(recordingCountdown, on: screen)
             captureInProgress = false
             guard proceed, recording == nil else {
                 closeCamera()
                 closeKeystrokes()
                 releaseDesktopCover()
+                if let project { try? FileManager.default.removeItem(at: project) }
                 return
             }
             let recording = Recording(url: url, source: source, options: options)
             self.recording = recording
             recordingScreen = screen
+            var session: StudioSession?
+            if let project {
+                let (target, size) = studioTarget(source, screen: screen)
+                session = StudioSession(project: project, name: (filename as NSString).deletingPathExtension, target: target,
+                                        size: size, scale: (screen ?? NSScreen.atPointer)?.backingScaleFactor ?? 2)
+            }
+            studio = session
             recording.onChange = { [weak self] in self?.recordingDidChange() }
-            recording.onFinish = { [weak self] result in
+            recording.onFinish = { [weak self, weak recording] result in
                 guard let self else { return }
+                let clock = recording?.clock
                 self.recording = nil
+                if let session {
+                    studio = nil
+                    finishStudio(session, result: result, clock: clock, on: screen)
+                    return
+                }
                 closeCamera()
                 closeKeystrokes()
                 releaseDesktopCover()
@@ -982,8 +1036,94 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 }
                 finishQuit()
             }
+            session?.start(camera: cameraBubble)
             recordingDidChange()
             await recording.start()
+        }
+    }
+
+    /// The recorded area for Studio's event log, in global points from the top-left of the main display, and its size.
+    private func studioTarget(_ source: CaptureSource, screen: NSScreen?) -> (StudioEventRecorder.Target, CGSize) {
+        switch source {
+        case let .display(_, region):
+            let frame = (screen ?? NSScreen.atPointer)?.frame ?? .zero
+            let area = region.map {
+                CGRect(x: frame.minX + $0.minX, y: frame.maxY - $0.maxY, width: $0.width, height: $0.height)
+            } ?? frame
+            return (.area(StudioEventRecorder.globalTopLeft(area)), area.size)
+        case let .window(window):
+            return (.window(window.windowID), window.frame.size)
+        }
+    }
+
+    /// Saves the event log and camera next to the screen file, then shows the recording in Quick Access.
+    private func finishStudio(_ session: StudioSession, result: Result<URL, Error>?, clock: StudioClock?, on screen: NSScreen?) {
+        Task {
+            await session.stopInputs()
+            closeCamera()
+            releaseDesktopCover()
+            recordingDidChange()
+            defer { finishQuit() }
+            switch result {
+            case let .success(url):
+                var video = await VideoPreview.load(url)
+                do {
+                    try session.save(clock: clock ?? StudioClock(segments: []), thumbnail: video.thumbnail)
+                } catch {
+                    // The screen file is fine without its events, so the project is kept.
+                    showSaveError("Couldn’t save the Studio events", error)
+                }
+                video.project = session.project
+                if quitAfterRecording {
+                    history.add(.recording(video))
+                } else {
+                    show(.recording(video), on: screen)
+                }
+            case let .failure(error):
+                session.discard()
+                showSaveError("Couldn’t save the recording", error)
+            case nil:
+                session.discard()
+            }
+        }
+    }
+
+    /// Opens a Studio project, or brings its window forward when it's already open.
+    func openStudio(_ project: URL) {
+        guard FileManager.default.fileExists(atPath: StudioLibrary.screen(project).path) else {
+            showError("Couldn’t open the Studio recording", "Its project isn’t there anymore.")
+            return
+        }
+        if let open = studioWindows.first(where: { $0.project == project }) {
+            open.show()
+            return
+        }
+        let window = StudioWindow(project: project)
+        window.onClose = { [weak self, weak window] in self?.studioWindows.removeAll { $0 === window } }
+        studioWindows.append(window)
+        window.show()
+    }
+
+    /// Projects that must not be pruned: the ones open in Studio and the one being recorded.
+    private var openProjects: Set<String> {
+        Set(studioWindows.map(\.project.path) + [studio?.project.path].compactMap { $0 })
+    }
+
+    private func pruneStudio() {
+        history.pruneStudio(keepingDays: studioRetention, keeping: openProjects)
+        objectWillChange.send()
+    }
+
+    func confirmClearStudio() {
+        let alert = NSAlert()
+        alert.messageText = "Remove Studio projects?"
+        alert.informativeText = "This removes \(history.studioEntries.count) Studio projects, so they can’t be edited again. Videos you exported aren’t touched."
+        alert.addButton(withTitle: "Remove Projects")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        if alert.runModal() == .alertFirstButtonReturn {
+            history.clearStudio(keeping: openProjects)
+            objectWillChange.send()
         }
     }
 
@@ -1056,7 +1196,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @objc func checkForUpdates() { updates.checkForUpdates() }
     @objc func pauseRecording() { recording?.pause() }
     @objc func resumeRecording() { recording?.resume() }
-    @objc func restartRecording() { recording?.restart() }
+    @objc func restartRecording() {
+        guard let recording, recording.phase == .recording || recording.phase == .paused else { return }
+        recording.restart()
+        studio?.restart()
+    }
     @objc func deleteRecording() { recording?.discard() }
 
     /// The recorded part of the screen in screen coordinates, used to place the camera bubble.
@@ -1069,7 +1213,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return screen.visibleFrame
     }
 
-    private func showCamera(in area: CGRect) {
+    private func showCamera(in area: CGRect, inCapture: Bool = true) {
         closeCamera()
         guard let bubble = CameraBubble() else {
             showError("Couldn’t open the camera", "No camera is available, so this recording continues without it.")
@@ -1077,7 +1221,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         cameraBubble = bubble
         bubble.show(in: area)
-        ScreenCapture.includedWindowIDs.insert(bubble.windowID)
+        if inCapture { ScreenCapture.includedWindowIDs.insert(bubble.windowID) }
     }
 
     private func closeCamera() {
@@ -1193,7 +1337,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     /// Adds a capture to Quick Preview. New captures also go to history and run the after-capture actions.
     private func show(_ item: PreviewItem, on screen: NSScreen?, record: Bool = true) {
-        if record, historyRetention >= 0 { history.add(item) }
+        // Studio projects follow their own limit, so they're kept even with capture history off.
+        if record, historyRetention >= 0 || item.isStudio { history.add(item) }
         let actions: Set<AfterCaptureAction> = switch item {
         case let .screenshot(result) where record: afterCapture.actions(screenshot: true, gif: result.type == .gif)
         case .recording where record: afterCapture.actions(screenshot: false)
@@ -1482,6 +1627,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     /// Opens the video editor for a Quick Preview recording. Saving writes an "(edited)" copy next to
     /// the original and swaps it into Quick Preview. The original file is kept.
     func editVideo(_ video: VideoPreview) {
+        if let project = video.project {
+            openStudio(project)
+            return
+        }
         guard video.isPlayable else {
             showError("Couldn’t open the recording", "The file can’t be read as a video.")
             return
@@ -1681,6 +1830,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             } catch {
                 showError("Couldn’t restore the capture", error.localizedDescription)
             }
+        case .studio:
+            if let project = entry.project { openStudio(URL(fileURLWithPath: project)) }
         case .video:
             guard FileManager.default.fileExists(atPath: url.path) else {
                 showError("Couldn’t restore the recording", "\(url.path) isn’t there anymore. If it’s on another drive, connect the drive and try again.")

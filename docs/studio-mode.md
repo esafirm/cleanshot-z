@@ -67,7 +67,7 @@ New `StudioRecording`, next to `Recording`. It reuses the segment and pause logi
 - **Keys.** Same global key monitor as `KeystrokeOverlay` (Accessibility). Keys that pass `Keystroke(…, mode: .shortcuts)` are logged with their label. Other key presses log only a timestamp, no character, so Smart Zooms can find typing.
 - **Camera.** The bubble keeps showing so the presenter sees themselves, but its window is left out of the `SCContentFilter`. An `AVCaptureMovieFileOutput` on the bubble's session writes `camera.mov`. It pauses and resumes with the screen. Its start offset against the screen is logged.
 - **Keystroke overlay window.** Not shown in Studio. Keys are drawn at export.
-- **Entry point.** A third panel under the recording options, "Record in Studio Mode", as in `docs/design-reference/img/screen-recording.png`. A shortcut for it goes in Shortcuts, plus `cleanshotz://record-studio`.
+- **Entry point.** A third row under the recording options, "Record in Studio Mode" (⌘↩), as in `docs/design-reference/img/screen-recording.png`. A shortcut for it goes in Shortcuts, plus `cleanshotz://record-studio`. When the Studio shortcut opens the selection, Return records in Studio and ⌘↩ records a plain video.
 - **After recording.** Shows Quick Access like other recordings, with an **Edit in Studio** action. Copy, Save and drag render the video first with the project defaults (background, auto zooms, cursor), so a Studio recording can be shared without opening the editor.
 
 ## Project format
@@ -78,7 +78,7 @@ New `StudioRecording`, next to `Recording`. It reuses the segment and pause logi
 | --- | --- |
 | `screen.mp4` | Joined raw screen with audio. |
 | `camera.mov` | Camera, if it was on. |
-| `events.json` | Versioned log: `cursor[]` (t, x, y, shape), `clicks[]`, `keys[]` (t, label), `typing[]` (t), `windowFrames[]`, `cursorImages{}`, `cameraOffset`, `captureSize`, `scale`. |
+| `events.json` | Versioned log: `cursor[]` (t, x, y), `cursorShapes[]` (t, id), `cursorImages{}`, `clicks[]`, `keys[]` (t, label), `typing[]` (t), `windowFrames[]`, `cameraOffset`, `width`, `height`, `scale`. Times are seconds in `screen.mp4`. |
 | `cursors/` | Cursor images by hash. |
 | `project.json` | Versioned `StudioProject`, saved shortly after each change. |
 | `thumbnail.png` | For history. |
@@ -176,6 +176,7 @@ Settings already match the 5.0 sidebar style. The remaining work:
 Each phase builds, passes `swift test`, and gets checked on a live screen before the next. One commit per feature.
 
 1. **Studio capture.** Recording options row, `StudioRecording` for area, display and window recordings (raw screen, event log, camera file, clock sync), project folder, history `.studio` kind, the "Keep Studio projects" limit and its picker, Quick Access with Edit in Studio, and a bare Studio window that plays `screen.mp4`.
+   Until phase 2, Quick Access Play, Copy, Show in Finder and drag use the raw `screen.mp4`, which has no cursor.
 2. **Renderer, editor shell and export.** `StudioTimeline` time map, `StudioCompositor`, backgrounds, cursor from the log with size and click effects, trim, inspector, autosave, undo, `StudioExporter` with hardware H.264/HEVC. First version worth using.
 3. **Smooth cursor.**
 4. **Smart Zooms.** Auto generation, zoom track, viewport.

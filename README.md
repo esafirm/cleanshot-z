@@ -46,6 +46,7 @@ Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Qui
 - Pick an area, or click without dragging for the whole screen, then adjust it and choose **Record Video** (Return) or **Record GIF** (Option-Return). The options panel toggles the microphone, system audio, camera, click highlights and the cursor, and sets a countdown.
 - The recording controls pause, resume, restart and delete a recording. Stop from the controls, the menu bar or the recording shortcut. Recordings are saved as H.264 MP4 or GIF files in the export folder, which defaults to Desktop.
 - The camera bubble can be dragged anywhere. Right-click it to change its shape or size.
+- **Record in Studio Mode** (Command-Return in the recording options, or its own shortcut) records the raw screen at 60 fps without the cursor, the camera to a separate file, and the cursor, clicks and shortcut keys as data. Plain typing is stored as times only, never as characters. Each Studio recording is kept as a project that History reopens. Projects follow their own limit in **Settings → General → Keep Studio projects**, one week by default. Studio Mode is a work in progress: the editor is planned in [docs/studio-mode.md](docs/studio-mode.md), and for now the Studio window plays the raw recording.
 - **Show keystrokes** (in the recording options or **Settings → Screen Recording**) shows the keys you press at the bottom of the recording, either every key or only shortcuts with ⌘, ⌃ or ⌥. It needs Accessibility access. **Hide notifications** leaves notification banners out of recordings. It's on by default and doesn't turn on Do Not Disturb. Neither applies when you record a single window.
 
 ## Quick Preview, Annotate and history
@@ -69,6 +70,7 @@ Open a `cleanshotz://` link to run a capture from Raycast, Alfred, Shortcuts or 
 | `cleanshotz://capture-previous-area` | Capture previous area |
 | `cleanshotz://all-in-one` | Open the All-In-One capture bar |
 | `cleanshotz://record-screen` | Record screen, or stop recording |
+| `cleanshotz://record-studio` | Record in Studio Mode, or stop recording |
 | `cleanshotz://scrolling-capture` | Scrolling Capture |
 | `cleanshotz://capture-text` | Capture Text (OCR) |
 | `cleanshotz://show-quick-preview` | Show Quick Preview |

@@ -106,8 +106,8 @@ final class Selection {
     private(set) var confirmedFrame: CGRect = .zero
     /// Called when an area is confirmed or adjusted, and with nil when the confirmation is withdrawn.
     var onConfirm: ((SelectionResult?) -> Void)?
-    /// Return, or Option-Return for the alternate action, while an area is confirmed.
-    var onSubmit: ((Bool) -> Void)?
+    /// Return while an area is confirmed, with the modifier keys held, which pick what to record.
+    var onSubmit: ((NSEvent.ModifierFlags) -> Void)?
 
     /// Finishes right away, or holds the area for confirmation. `rect` is in the view's coordinates.
     func propose(_ result: SelectionResult, rect: CGRect) {
@@ -131,9 +131,9 @@ final class Selection {
         onConfirm?(nil)
     }
 
-    func submit(alternate: Bool) {
+    func submit(modifiers: NSEvent.ModifierFlags) {
         guard confirmed != nil else { return }
-        onSubmit?(alternate)
+        onSubmit?(modifiers)
     }
 
     /// Resizes the confirmed area around its center, from the size wells.
@@ -196,7 +196,7 @@ final class Selection {
             complete(nil)
         case kVK_Return, kVK_ANSI_KeypadEnter:
             guard confirmed != nil else { return false }
-            submit(alternate: event.modifierFlags.contains(.option))
+            submit(modifiers: event.modifierFlags)
         case kVK_Space:
             guard !event.isARepeat else { return true }
             withdraw()

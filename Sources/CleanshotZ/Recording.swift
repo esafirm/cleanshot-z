@@ -9,6 +9,9 @@ struct RecordingOptions {
     var showsClicks = false
     /// Leaves notification banners out of display recordings.
     var hidesNotifications = false
+    /// Studio Mode: 60 fps without the cursor or clicks, which Studio draws itself, and with the time of each
+    /// segment's first frame so logged events can be lined up with the video.
+    var studio = false
 }
 
 /// One continuous stretch of recording: a stream writing one file. Pausing ends a segment and
@@ -23,12 +26,16 @@ private final class RecordingSegment: NSObject, SCRecordingOutputDelegate, SCStr
     private var finishError: Error?
     private var didFinish = false
     private var isStopping = false
+    private var tap: FirstFrameTap?
     /// The stream ended without being asked, for example from the system's sharing control in the menu bar.
     var onInterrupted: ((Error?) -> Void)?
 
     init(url: URL) { self.url = url }
 
-    func start(filter: SCContentFilter, config: SCStreamConfiguration) async throws {
+    /// Host clock time of the first frame, when `start` was asked to note it.
+    var firstFrameTime: Double? { tap?.time }
+
+    func start(filter: SCContentFilter, config: SCStreamConfiguration, notesFirstFrame: Bool = false) async throws {
         let settings = SCRecordingOutputConfiguration()
         settings.outputURL = url
         settings.outputFileType = .mp4
@@ -36,6 +43,11 @@ private final class RecordingSegment: NSObject, SCRecordingOutputDelegate, SCStr
         let output = SCRecordingOutput(configuration: settings, delegate: self)
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addRecordingOutput(output)
+        if notesFirstFrame {
+            let tap = FirstFrameTap()
+            try stream.addStreamOutput(tap, type: .screen, sampleHandlerQueue: FirstFrameTap.queue)
+            self.tap = tap
+        }
         self.stream = stream
         // The system stop control can release its reference before delivering the final callback.
         self.output = output
@@ -108,6 +120,25 @@ private final class RecordingSegment: NSObject, SCRecordingOutputDelegate, SCStr
     }
 }
 
+/// Notes the presentation time of the first complete frame a stream delivers. ScreenCaptureKit stamps frames
+/// with the host clock, which is also what `NSEvent.timestamp` and `CACurrentMediaTime()` use.
+private final class FirstFrameTap: NSObject, SCStreamOutput, @unchecked Sendable {
+    static let queue = DispatchQueue(label: "Studio first frame", qos: .userInitiated)
+    private let lock = NSLock()
+    private var first: Double?
+
+    var time: Double? { lock.withLock { first } }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, lock.withLock({ first == nil }), sampleBuffer.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete else { return }
+        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        lock.withLock { if first == nil { first = time } }
+    }
+}
+
 /// A screen recording that can pause, restart and be discarded, like CleanShot's recording controls.
 /// Segments are written to a temporary folder and joined into `url` when the recording stops.
 @MainActor
@@ -127,6 +158,10 @@ final class Recording {
     private var segmentStart: ContinuousClock.Instant?
     private var stopRequested = false
     private var finished = false
+    /// First frame times of the segments, for Studio recordings.
+    private var firstFrames: [URL: Double] = [:]
+    /// Where each segment sits on the host clock, set just before a Studio recording finishes.
+    private(set) var clock = StudioClock(segments: [])
     /// True once any footage exists, so a resume shows the timer rather than "Starting…".
     private(set) var hasRecorded = false
     private(set) var phase: Phase = .starting
@@ -163,20 +198,23 @@ final class Recording {
         phase = .starting
         onChange?()
         let segment = RecordingSegment(url: folder.appendingPathComponent("Segment \(segments.count + 1).mp4"))
-        segment.onInterrupted = { [weak self] error in self?.interrupted(error) }
+        segment.onInterrupted = { [weak self, weak segment] error in
+            if let segment, let time = segment.firstFrameTime { self?.firstFrames[segment.url] = time }
+            self?.interrupted(error)
+        }
         current = segment
         do {
             let (filter, config) = try await ScreenCapture.configuration(for: source, hidingNotifications: options.hidesNotifications)
-            config.showsCursor = options.showsCursor
-            config.showMouseClicks = options.showsCursor && options.showsClicks
+            config.showsCursor = options.showsCursor && !options.studio
+            config.showMouseClicks = options.showsCursor && options.showsClicks && !options.studio
             config.capturesAudio = options.systemAudio
             config.captureMicrophone = options.microphone
             config.excludesCurrentProcessAudio = true
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+            config.minimumFrameInterval = CMTime(value: 1, timescale: options.studio ? 60 : 30)
             let scale = min(1, 3840 / Double(max(config.width, config.height)))
             config.width = max(2, Int(Double(config.width) * scale) / 2 * 2)
             config.height = max(2, Int(Double(config.height) * scale) / 2 * 2)
-            try await segment.start(filter: filter, config: config)
+            try await segment.start(filter: filter, config: config, notesFirstFrame: options.studio)
         } catch {
             if current === segment { finish(.failure(error)) }
             return
@@ -206,6 +244,7 @@ final class Recording {
         pendingStop = Task {
             await previous?.value
             try? await segment.stop()
+            if let time = segment.firstFrameTime { self.firstFrames[segment.url] = time }
         }
     }
 
@@ -265,8 +304,19 @@ final class Recording {
         onChange?()
         Task {
             await pendingStop?.value
+            if options.studio { clock = await Self.clock(for: segments, firstFrames: firstFrames) }
             do { finish(.success(try await Self.join(segments, into: url))) } catch { finish(.failure(error)) }
         }
+    }
+
+    /// The segments `join` keeps, in order, with their first frame times and file lengths.
+    private static func clock(for segments: [URL], firstFrames: [URL: Double]) async -> StudioClock {
+        var result: [StudioClock.Segment] = []
+        for url in segments where ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0 {
+            let duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            result.append(.init(hostStart: firstFrames[url] ?? .nan, duration: duration.isFinite ? duration : 0))
+        }
+        return StudioClock(segments: result)
     }
 
     /// Stops and deletes everything recorded.

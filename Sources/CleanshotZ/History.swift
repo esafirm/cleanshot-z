@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 // MARK: - Store
 
 struct HistoryEntry: Codable, Identifiable, Equatable {
-    enum Kind: String, Codable { case screenshot, video, gif }
+    enum Kind: String, Codable { case screenshot, video, gif, studio }
 
     let id: UUID
     let date: Date
@@ -20,6 +20,8 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     let height: Int
     /// Path of a recording kept where it was saved instead of copied, because it is on another drive.
     var original: String?
+    /// Path of a Studio project folder. The entry owns it, so removing the entry deletes the project.
+    var project: String?
 
     var aspect: CGFloat { width > 0 && height > 0 ? CGFloat(width) / CGFloat(height) : 1.6 }
 }
@@ -49,7 +51,8 @@ final class CaptureHistory: ObservableObject {
     }
 
     func url(for entry: HistoryEntry) -> URL {
-        entry.original.map { URL(fileURLWithPath: $0) } ?? folder.appendingPathComponent(entry.file)
+        if let project = entry.project { return StudioLibrary.screen(URL(fileURLWithPath: project)) }
+        return entry.original.map { URL(fileURLWithPath: $0) } ?? folder.appendingPathComponent(entry.file)
     }
     private func thumbnailURL(for id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString)-thumb.png") }
 
@@ -72,6 +75,10 @@ final class CaptureHistory: ObservableObject {
             insert(entry)
         case let .recording(video):
             let thumbnail = video.thumbnail.flatMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+            if let project = video.project {
+                addStudio(project, thumbnail: thumbnail)
+                return
+            }
             addVideo(at: video.url, thumbnail: thumbnail, copy: Self.sameVolume(video.url, folder))
         }
     }
@@ -96,6 +103,17 @@ final class CaptureHistory: ObservableObject {
         }
     }
 
+    /// Records a Studio project. Its entry follows the Studio limit, not the capture history limit.
+    func addStudio(_ project: URL, thumbnail: CGImage?) {
+        let id = UUID()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = (try? StudioLibrary.load(StudioProject.self, from: StudioLibrary.document(project)))?.name
+        let entry = HistoryEntry(id: id, date: .now, kind: .studio, name: name ?? "Studio Recording", file: "",
+                                 width: thumbnail?.width ?? 0, height: thumbnail?.height ?? 0, project: project.path)
+        if let thumbnail { saveThumbnail(thumbnail, id: id) }
+        insert(entry)
+    }
+
     nonisolated static func sameVolume(_ a: URL, _ b: URL) -> Bool {
         func volume(_ url: URL) -> NSObject? {
             (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
@@ -111,22 +129,54 @@ final class CaptureHistory: ObservableObject {
 
     func remove(_ entry: HistoryEntry) {
         // A linked recording is the user's own file, so only the history entry goes.
-        if entry.original == nil { try? FileManager.default.removeItem(at: url(for: entry)) }
+        if let project = entry.project {
+            try? FileManager.default.removeItem(at: URL(fileURLWithPath: project))
+        } else if entry.original == nil {
+            try? FileManager.default.removeItem(at: url(for: entry))
+        }
         try? FileManager.default.removeItem(at: thumbnailURL(for: entry.id))
         thumbnails[entry.id] = nil
         entries.removeAll { $0.id == entry.id }
         save()
     }
 
-    /// Drops entries older than the given number of days. Zero keeps everything.
+    /// Drops captures older than the given number of days. Zero keeps everything. Studio projects have their own limit.
     func prune(keepingDays days: Int, now: Date = .now) {
         guard days > 0 else { return }
         let cutoff = now.addingTimeInterval(-Double(days) * 86400)
-        for entry in entries where entry.date < cutoff { remove(entry) }
+        for entry in entries where entry.kind != .studio && entry.date < cutoff { remove(entry) }
     }
 
+    /// Removes every capture. Studio projects stay.
     func clear() {
-        for entry in entries { remove(entry) }
+        for entry in entries where entry.kind != .studio { remove(entry) }
+    }
+
+    var studioEntries: [HistoryEntry] { entries.filter { $0.kind == .studio } }
+
+    /// Drops Studio projects not edited in the given number of days, except the ones in `open`. Zero keeps
+    /// everything. Project folders without an entry, left by a crash, go once they're as old.
+    func pruneStudio(keepingDays days: Int, keeping open: Set<String> = [], library: URL = StudioLibrary.defaultFolder,
+                     now: Date = .now) {
+        guard days > 0 else { return }
+        let cutoff = now.addingTimeInterval(-Double(days) * 86400)
+        for entry in studioEntries {
+            guard let project = entry.project, !open.contains(project) else { continue }
+            let edited = StudioLibrary.lastEdited(URL(fileURLWithPath: project)).map { max($0, entry.date) } ?? entry.date
+            if edited < cutoff { remove(entry) }
+        }
+        let known = Set(entries.compactMap(\.project)).union(open)
+        let folders = (try? FileManager.default.contentsOfDirectory(at: library, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders where folder.pathExtension == StudioLibrary.pathExtension && !known.contains(folder.path) {
+            if let edited = StudioLibrary.lastEdited(folder), edited < cutoff {
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+    }
+
+    /// Removes every Studio project except the ones in `open`.
+    func clearStudio(keeping open: Set<String> = []) {
+        for entry in studioEntries where !open.contains(entry.project ?? "") { remove(entry) }
     }
 
     func thumbnail(for entry: HistoryEntry) -> NSImage? {
@@ -170,7 +220,7 @@ final class HistoryModel: ObservableObject {
             switch self {
             case .all: true
             case .screenshots: entry.kind == .screenshot
-            case .videos: entry.kind == .video
+            case .videos: entry.kind == .video || entry.kind == .studio
             case .gifs: entry.kind == .gif
             }
         }
@@ -318,10 +368,10 @@ struct HistoryView: View {
                 if let image = history.thumbnail(for: entry) {
                     Image(nsImage: image).resizable().scaledToFill()
                 } else {
-                    Image(systemName: entry.kind == .video ? "film" : "photo").font(.largeTitle).foregroundStyle(.secondary)
+                    Image(systemName: entry.kind == .video || entry.kind == .studio ? "film" : "photo").font(.largeTitle).foregroundStyle(.secondary)
                 }
                 if entry.kind != .screenshot {
-                    Text(entry.kind == .video ? "VIDEO" : "GIF")
+                    Text(entry.kind == .studio ? "STUDIO" : entry.kind == .video ? "VIDEO" : "GIF")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 7)

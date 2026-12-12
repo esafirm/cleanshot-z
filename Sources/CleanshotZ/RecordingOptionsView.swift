@@ -1,6 +1,19 @@
 import SwiftUI
 
-enum RecordingFormat { case video, gif }
+enum RecordingFormat {
+    case video, gif, studio
+
+    /// Return starts `primary`. Option-Return records a GIF, and Command-Return the other of video and Studio.
+    init(modifiers: NSEvent.ModifierFlags, primary: Self) {
+        if modifiers.contains(.option) {
+            self = .gif
+        } else if modifiers.contains(.command) {
+            self = primary == .studio ? .video : .studio
+        } else {
+            self = primary
+        }
+    }
+}
 
 /// State for the panel that sits under a confirmed recording or scrolling area.
 @MainActor
@@ -11,7 +24,9 @@ final class ConfirmModel: ObservableObject {
     /// Pixels per point on the area's screen. The wells show pixels, like the selection badge.
     var scale: CGFloat = 2
     @Published var isWindow = false
-    var onSubmit: (Bool) -> Void = { _ in }
+    /// What Return records: video, or Studio when the Studio shortcut opened the selection.
+    @Published var primary: RecordingFormat = .video
+    var onSubmit: (RecordingFormat) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
     var onWholeScreen: () -> Void = {}
 }
@@ -22,7 +37,7 @@ struct RecordingOptionsView: View {
     @ObservedObject var app: AppController
     @ObservedObject var model: ConfirmModel
 
-    static let size = CGSize(width: 390, height: 300)
+    static let size = CGSize(width: 390, height: 353)
 
     var body: some View {
         VStack(spacing: 12) {
@@ -107,7 +122,7 @@ struct RecordingOptionsView: View {
     private var actions: some View {
         VStack(spacing: 0) {
             if model.purpose == .recording {
-                actionRow(title: "Record GIF", shortcut: "⌥↩", alternate: true) {
+                actionRow(title: "Record GIF", shortcut: "⌥↩", format: .gif) {
                     Text("GIF")
                         .font(.system(size: 10.5, weight: .heavy))
                         .foregroundStyle(.black.opacity(0.85))
@@ -116,11 +131,15 @@ struct RecordingOptionsView: View {
                         .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white))
                 }
                 Rectangle().fill(HUD.divider).frame(height: 1)
-                actionRow(title: "Record Video", shortcut: "↩", alternate: false) {
+                actionRow(title: "Record Video", shortcut: shortcut(for: .video), format: .video) {
                     Image(systemName: "video.fill").font(.system(size: 17))
                 }
+                Rectangle().fill(HUD.divider).frame(height: 1)
+                actionRow(title: "Record in Studio Mode", shortcut: shortcut(for: .studio), format: .studio) {
+                    Image(systemName: "sparkles.tv").font(.system(size: 17))
+                }
             } else {
-                actionRow(title: "Start Capture", shortcut: "↩", alternate: false) {
+                actionRow(title: "Start Capture", shortcut: "↩", format: .video) {
                     Image(systemName: "arrow.down.to.line.compact").font(.system(size: 17, weight: .semibold))
                 }
             }
@@ -129,10 +148,14 @@ struct RecordingOptionsView: View {
         .hudPanel(radius: HUD.stackRadius)
     }
 
-    private func actionRow<Icon: View>(title: String, shortcut: String, alternate: Bool,
+    private func shortcut(for format: RecordingFormat) -> String {
+        format == model.primary ? "↩" : "⌘↩"
+    }
+
+    private func actionRow<Icon: View>(title: String, shortcut: String, format: RecordingFormat,
                                        @ViewBuilder icon: () -> Icon) -> some View {
         Button {
-            model.onSubmit(alternate)
+            model.onSubmit(format)
         } label: {
             HStack(spacing: 14) {
                 icon().frame(width: 28)

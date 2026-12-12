@@ -2,9 +2,9 @@ import AppKit
 import Carbon
 
 enum Action: String, CaseIterable, Codable, Identifiable {
-    case area, fullscreen, window, picker, record, showPreview, copy, save, annotate, dismiss, previousArea, ocr, scrolling, history
+    case area, fullscreen, window, picker, record, recordStudio, showPreview, copy, save, annotate, dismiss, previousArea, ocr, scrolling, history
 
-    static let captureActions: [Self] = [.area, .fullscreen, .window, .picker, .record, .previousArea, .ocr, .scrolling]
+    static let captureActions: [Self] = [.area, .fullscreen, .window, .picker, .record, .recordStudio, .previousArea, .ocr, .scrolling]
     static let captureSources: [Self] = [.area, .window, .fullscreen]
     static let globalActions = captureActions + [.showPreview, .history]
     static let previewActions: [Self] = [.copy, .save, .annotate, .dismiss]
@@ -17,6 +17,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .window: "Capture Window"
         case .picker: "Capture Picker"
         case .record: "Record Screen"
+        case .recordStudio: "Record in Studio Mode"
         case .showPreview: "Show Quick Preview"
         case .copy: "Copy"
         case .save: "Save"
@@ -37,6 +38,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .window: "capture-window"
         case .picker: "all-in-one"
         case .record: "record-screen"
+        case .recordStudio: "record-studio"
         case .previousArea: "capture-previous-area"
         case .ocr: "capture-text"
         case .scrolling: "scrolling-capture"
@@ -59,6 +61,7 @@ enum Action: String, CaseIterable, Codable, Identifiable {
         case .window: "macwindow"
         case .picker: "rectangle.grid.1x2"
         case .record: "video"
+        case .recordStudio: "sparkles.tv"
         case .showPreview: "rectangle.on.rectangle"
         case .copy: "document.on.document"
         case .save: "arrow.down.to.line"

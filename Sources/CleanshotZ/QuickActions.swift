@@ -7,6 +7,10 @@ enum PreviewItem {
     case screenshot(CaptureResult)
     case recording(VideoPreview)
 
+    var isStudio: Bool {
+        if case let .recording(video) = self { video.project != nil } else { false }
+    }
+
     /// Stable identity of a card in the Quick Preview stack.
     var id: String {
         switch self {

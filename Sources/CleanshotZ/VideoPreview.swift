@@ -8,6 +8,8 @@ struct VideoPreview {
     let duration: TimeInterval?
     let isPlayable: Bool
     let fileSize: Int?
+    /// The Studio project the video belongs to, for a Studio recording.
+    var project: URL? = nil
 
     @MainActor
     static func load(_ url: URL) async -> Self {

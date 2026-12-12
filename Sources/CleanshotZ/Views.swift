@@ -575,10 +575,10 @@ struct SettingsView: View {
                     Text("1 month").tag(30)
                     Text("Forever").tag(0)
                 }
-                LabeledContent("\(app.history.entries.count) captures") {
+                LabeledContent("\(captureCount) captures") {
                     Button("Show History", action: app.toggleHistory)
                     Button("Clear…", role: .destructive, action: app.confirmClearHistory)
-                        .disabled(app.history.entries.isEmpty)
+                        .disabled(captureCount == 0)
                 }
             } header: {
                 Text("Capture History")
@@ -586,9 +586,12 @@ struct SettingsView: View {
                 Text("A copy of every capture is kept so you can restore it to Quick Preview later.")
                     .foregroundStyle(.secondary)
             }
+            StudioProjectsSection(app: app, history: app.history)
             AboutSection(app: app, updates: app.updates)
         }
     }
+
+    private var captureCount: Int { app.history.entries.count - app.history.studioEntries.count }
 
     private var quickAccess: some View {
         Form {
@@ -735,7 +738,7 @@ struct SettingsView: View {
                     Button("Retry Shortcuts", action: app.refreshShortcuts)
                 }
             }
-            shortcutSection("General", actions: [.picker, .record, .showPreview, .history])
+            shortcutSection("General", actions: [.picker, .record, .recordStudio, .showPreview, .history])
             shortcutSection("Screenshots", actions: [.area, .window, .fullscreen, .previousArea, .scrolling, .ocr])
             shortcutSection("Quick Preview", actions: Action.previewActions)
             Section {
@@ -1118,7 +1121,7 @@ private struct PreviewCard: View {
     }
 
     private var editHelp: String {
-        let name = if case .recording = item { "Edit video" } else { "Annotate" }
+        let name = if item.isStudio { "Edit in Studio" } else if case .recording = item { "Edit video" } else { "Annotate" }
         return app.bindings[.annotate].map { "\(name) (\($0.glyphs))" } ?? name
     }
 
@@ -1507,5 +1510,43 @@ private struct FileNameSection: View {
             Text("Tokens in braces are filled in for each capture. A name that’s taken gets a number.")
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Studio projects keep raw footage, so they get their own limit, separate from capture history.
+private struct StudioProjectsSection: View {
+    @ObservedObject var app: AppController
+    @ObservedObject var history: CaptureHistory
+    @State private var size: Int64?
+
+    var body: some View {
+        Section {
+            Picker("Keep Studio projects", selection: $app.studioRetention) {
+                Text("1 day").tag(1)
+                Text("1 week").tag(7)
+                Text("1 month").tag(30)
+                Text("Forever").tag(0)
+            }
+            LabeledContent(summary) {
+                Button("Remove…", role: .destructive, action: app.confirmClearStudio)
+                    .disabled(history.studioEntries.isEmpty)
+            }
+        } header: {
+            Text("Studio Projects")
+        } footer: {
+            Text("Studio recordings are kept as projects so you can edit them again. A project is removed once it hasn’t been edited for this long. Videos you exported stay.")
+                .foregroundStyle(.secondary)
+        }
+        .task(id: history.studioEntries.map(\.id)) {
+            let folder = StudioLibrary.defaultFolder
+            size = await Task.detached(priority: .utility) { StudioLibrary.size(of: folder) }.value
+        }
+    }
+
+    private var summary: String {
+        let count = history.studioEntries.count
+        let projects = count == 1 ? "1 project" : "\(count) projects"
+        guard let size else { return projects }
+        return "\(projects), \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))"
     }
 }
