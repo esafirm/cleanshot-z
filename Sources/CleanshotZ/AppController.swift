@@ -1098,7 +1098,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         showToast(symbol: "sparkles.tv", title: "Rendering Studio recording…")
         do {
             let assets = try await StudioAssets.load(project)
-            let document = (try? StudioLibrary.loadProject(project)) ?? StudioProject(name: name, created: .now)
+            var document = (try? StudioLibrary.loadProject(project)) ?? StudioProject(name: name, created: .now)
+            document.addAutoZooms(events: assets.events, duration: assets.duration)
+            try? StudioLibrary.save(document, to: StudioLibrary.document(project))
             let url = availableFile("\(name).mp4", in: outputFolder)
             try await StudioExporter.export(document, assets: assets, to: url)
             return url

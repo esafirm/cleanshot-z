@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class StudioEditorModel: ObservableObject {
     enum Tab: String, CaseIterable {
-        case background = "Background", cursor = "Cursor"
+        case background = "Background", cursor = "Cursor", zoom = "Zoom"
     }
 
     let projectURL: URL
@@ -23,6 +23,8 @@ final class StudioEditorModel: ObservableObject {
     /// 0 to 1 while exporting, else nil.
     @Published private(set) var exportProgress: Double?
     @Published var tab = Tab.background
+    /// The zoom picked on the zoom track.
+    @Published var selectedZoom: StudioZoom.ID?
     @Published var showsExport = false
 
     private var undoStack: [StudioProject] = [] { didSet { canUndo = !undoStack.isEmpty } }
@@ -68,6 +70,14 @@ final class StudioEditorModel: ObservableObject {
         do {
             let assets = try await StudioAssets.load(projectURL)
             self.assets = assets
+            if !project.autoZoomed {
+                // Projects from before Smart Zooms get theirs the first time they open.
+                var next = project
+                next.addAutoZooms(events: assets.events, duration: assets.duration)
+                project = next
+                dirty = true
+                scheduleSave()
+            }
             rebuild()
             await loadFrames(assets)
         } catch {
@@ -117,10 +127,71 @@ final class StudioEditorModel: ObservableObject {
         dirty = true
         if old.clips != next.clips {
             scheduleRebuild()
-        } else if old.cursor != next.cursor || old.background != next.background {
+        } else if Self.drawsDifferently(old, next) {
             redraw()
         }
+        if let id = selectedZoom, !next.zooms.contains(where: { $0.id == id }) { selectedZoom = nil }
         scheduleSave()
+    }
+
+    /// True when the preview changes. Export settings and the name don't show in it.
+    static func drawsDifferently(_ old: StudioProject, _ new: StudioProject) -> Bool {
+        var old = old
+        old.export = new.export
+        old.name = new.name
+        return old != new
+    }
+
+    // MARK: Zooms
+
+    var selectedZoomValue: StudioZoom? { project.zooms.first { $0.id == selectedZoom } }
+
+    /// Replaces the zoom with the same id.
+    func updateZoom(_ zoom: StudioZoom) {
+        guard let index = project.zooms.firstIndex(where: { $0.id == zoom.id }) else { return }
+        var zooms = project.zooms
+        var changed = zoom
+        changed.auto = false
+        zooms[index] = changed
+        edit(\.zooms, zooms)
+    }
+
+    func zoomBinding<Value: Equatable>(_ keyPath: WritableKeyPath<StudioZoom, Value>, fallback: Value) -> Binding<Value> {
+        Binding(get: { self.selectedZoomValue?[keyPath: keyPath] ?? fallback }, set: { value in
+            guard var zoom = self.selectedZoomValue else { return }
+            zoom[keyPath: keyPath] = value
+            self.updateZoom(zoom)
+        })
+    }
+
+    /// Adds a zoom starting at `source`, or at the playhead.
+    func addZoom(at source: Double? = nil) {
+        let length = min(StudioZoom.addedLength, sourceDuration)
+        guard length >= StudioZoom.minimumLength * 0.5 else { return }
+        let start = min(max(0, source ?? playhead), sourceDuration - length)
+        let zoom = StudioZoom(start: start, end: start + length)
+        edit(\.zooms, (project.zooms + [zoom]).sorted { $0.start < $1.start })
+        selectedZoom = zoom.id
+        tab = .zoom
+    }
+
+    func deleteZoom(_ id: StudioZoom.ID) {
+        edit(\.zooms, project.zooms.filter { $0.id != id })
+    }
+
+    /// Replaces the automatic zooms with new ones from the clicks and typing. Zooms added or changed by hand stay.
+    func regenerateZooms() {
+        guard let assets else { return }
+        let manual = project.zooms.filter { !$0.auto }
+        let fresh = StudioZoom.auto(from: assets.events, duration: assets.duration)
+        edit(\.zooms, (manual + fresh).sorted { $0.start < $1.start })
+    }
+
+    var autoZoomCount: Int { project.zooms.filter(\.auto).count }
+
+    /// Removes what's selected on the timeline.
+    func deleteSelection() {
+        if let id = selectedZoom { deleteZoom(id) }
     }
 
     // MARK: Trim
@@ -383,6 +454,13 @@ private struct StudioEditorView: View {
                 .disabled(model.isExporting || model.assets == nil)
         }
         .frame(minWidth: 900, minHeight: 560)
+        .background {
+            Button("Delete", action: model.deleteSelection)
+                .keyboardShortcut(.delete, modifiers: [])
+                .disabled(model.isExporting)
+                .opacity(0)
+                .allowsHitTesting(false)
+        }
     }
 
     private var preview: some View {
@@ -527,6 +605,7 @@ private struct StudioInspector: View {
                     switch model.tab {
                     case .background: background
                     case .cursor: cursor
+                    case .zoom: zoom
                     }
                 }
                 .padding(16)
@@ -554,6 +633,50 @@ private struct StudioInspector: View {
             Toggle("Shadow", isOn: model.binding(\.background.shadow))
         }
         .disabled(!model.project.background.visible)
+    }
+
+    @ViewBuilder
+    private var zoom: some View {
+        if let selected = model.selectedZoomValue {
+            section("Zoom level") {
+                HStack {
+                    Slider(value: model.zoomBinding(\.scale, fallback: StudioZoom.defaultScale), in: StudioZoom.scales)
+                    Text(verbatim: String(format: "%.2g×", selected.scale))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+            section("Movement") {
+                Picker("Movement", selection: model.zoomBinding(\.follows, fallback: true)) {
+                    Text("Follow cursor").tag(true)
+                    Text("Stay still").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            Text(verbatim: "\(StudioTransport.clock(selected.start)) – \(StudioTransport.clock(selected.end))\(selected.auto ? " · Smart Zoom" : "")")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button("Delete Zoom", role: .destructive) { model.deleteZoom(selected.id) }
+        } else {
+            Text("Select a zoom on the zoom track to change it. Double-click the track to add one.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Divider()
+        section("Smart Zooms") {
+            Text(model.autoZoomCount == 1 ? "1 zoom added from clicks and typing." : "\(model.autoZoomCount) zooms added from clicks and typing.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Add Zoom") { model.addZoom() }
+                    .help("Add a zoom at the playhead")
+                Button("Regenerate") { model.regenerateZooms() }
+                    .help("Replace the Smart Zooms with new ones. Zooms you added or changed stay.")
+            }
+        }
     }
 
     @ViewBuilder
@@ -653,8 +776,12 @@ private struct StudioTransport: View {
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .keyboardShortcut(.space, modifiers: [])
                 .help(model.isPlaying ? "Pause (Space)" : "Play (Space)")
-                StudioTrimTrack(model: model)
-                    .frame(height: 48)
+                VStack(spacing: 6) {
+                    StudioTrimTrack(model: model)
+                        .frame(height: 48)
+                    StudioZoomTrack(model: model)
+                        .frame(height: 24)
+                }
             }
             HStack(spacing: 10) {
                 Text(verbatim: "\(Self.clock(model.outputTime)) / \(Self.clock(model.timeline.duration))")
@@ -773,5 +900,112 @@ private struct StudioTrimTrack: View {
             .onHover { inside in
                 if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
             }
+    }
+}
+
+/// Zoom blocks under the filmstrip, on the same time scale. Click to select, drag to move, drag an edge to
+/// resize, double-click empty space to add one.
+private struct StudioZoomTrack: View {
+    @ObservedObject var model: StudioEditorModel
+    @State private var dragOrigin: StudioZoom?
+
+    /// Matches the trim handles, so both tracks share one time scale.
+    private let inset: CGFloat = 12
+    private let edge: CGFloat = 7
+
+    private enum Part { case body, start, end }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let duration = max(model.sourceDuration, 0.001)
+            let width = max(1, proxy.size.width - inset * 2)
+            let x = { (seconds: Double) in inset + CGFloat(seconds / duration) * width }
+            let height = proxy.size.height
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.secondary.opacity(0.12))
+                    .overlay(alignment: .leading) {
+                        if model.project.zooms.isEmpty {
+                            Text("Double-click to add a zoom")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 8)
+                        }
+                    }
+                    .frame(width: width, height: height)
+                    .offset(x: inset)
+                    .contentShape(Rectangle())
+                    .gesture(SpatialTapGesture(count: 2).onEnded { value in
+                        model.addZoom(at: Double((value.location.x) / width) * duration - StudioZoom.addedLength / 2)
+                    }.exclusively(before: TapGesture().onEnded { model.selectedZoom = nil }))
+                ForEach(model.project.zooms) { zoom in
+                    let left = x(zoom.start), right = x(zoom.end)
+                    block(zoom, width: max(right - left, 4), height: height)
+                        .offset(x: left)
+                        .gesture(drag(zoom, part: .body, scale: duration / Double(width)))
+                        .overlay(alignment: .leading) { handle(zoom, part: .start, scale: duration / Double(width), height: height).offset(x: left) }
+                        .overlay(alignment: .leading) { handle(zoom, part: .end, scale: duration / Double(width), height: height).offset(x: right - edge) }
+                }
+            }
+        }
+    }
+
+    private func block(_ zoom: StudioZoom, width: CGFloat, height: CGFloat) -> some View {
+        let selected = model.selectedZoom == zoom.id
+        return RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.indigo.opacity(selected ? 0.95 : 0.7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(selected ? Color.white : Color.indigo, lineWidth: selected ? 2 : 1)
+            }
+            .overlay {
+                if width > 44 {
+                    Label(String(format: "%.2g×", zoom.scale), systemImage: zoom.follows ? "plus.magnifyingglass" : "pin")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                }
+            }
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                model.selectedZoom = zoom.id
+                model.tab = .zoom
+            }
+            .help(zoom.auto ? "Smart Zoom. Drag to move, drag an edge to resize." : "Drag to move, drag an edge to resize.")
+    }
+
+    private func handle(_ zoom: StudioZoom, part: Part, scale: Double, height: CGFloat) -> some View {
+        Color.clear
+            .frame(width: edge, height: height)
+            .contentShape(Rectangle())
+            .gesture(drag(zoom, part: part, scale: scale))
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+    }
+
+    /// `scale` is seconds per point.
+    private func drag(_ zoom: StudioZoom, part: Part, scale: Double) -> some Gesture {
+        DragGesture(minimumDistance: 2).onChanged { value in
+            let origin = dragOrigin ?? zoom
+            dragOrigin = origin
+            model.selectedZoom = zoom.id
+            let delta = Double(value.translation.width) * scale
+            let limit = model.sourceDuration
+            var changed = origin
+            switch part {
+            case .body:
+                let start = min(max(0, origin.start + delta), limit - origin.duration)
+                changed.start = start
+                changed.end = start + origin.duration
+            case .start:
+                changed.start = min(max(0, origin.start + delta), origin.end - StudioZoom.minimumLength)
+            case .end:
+                changed.end = max(min(limit, origin.end + delta), origin.start + StudioZoom.minimumLength)
+            }
+            model.updateZoom(changed)
+        }.onEnded { _ in dragOrigin = nil }
     }
 }

@@ -4,7 +4,7 @@ import AVKit
 /// The edits of a Studio recording, saved as `project.json`. The files of the recording are never changed,
 /// so every edit can be undone or changed again later.
 struct StudioProject: Codable, Equatable {
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     var version = currentVersion
     var name: String
@@ -13,7 +13,33 @@ struct StudioProject: Codable, Equatable {
     var clips: [StudioClip] = []
     var cursor = StudioCursorStyle()
     var background = StudioBackground()
+    /// Zoomed parts, in seconds of `screen.mp4` so cutting a clip carries them along.
+    var zooms: [StudioZoom] = []
+    /// Set once the automatic zooms were added, so they are added only once.
+    var autoZoomed = false
     var export = StudioExportSettings()
+}
+
+/// A zoomed part of the recording, Smart Zoom style. Times are in seconds of `screen.mp4`.
+struct StudioZoom: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var start: Double
+    var end: Double
+    /// How far it zooms in, 1.25 to 4.
+    var scale = StudioZoom.defaultScale
+    /// Follows the cursor while zoomed, else stays where the cursor was when the zoom started.
+    var follows = true
+    /// Added from clicks and typing rather than by hand. Regenerating replaces only these.
+    var auto = false
+
+    static let defaultScale = 2.0
+    static let scales = 1.25...4.0
+    /// Shortest zoom, in seconds.
+    static let minimumLength = 1.0
+    /// Length of a zoom added by hand, in seconds.
+    static let addedLength = 2.5
+
+    var duration: Double { end - start }
 }
 
 /// A kept part of the raw recording, in seconds of `screen.mp4`.
@@ -319,7 +345,9 @@ final class StudioSession {
             log.cameraOffset = start - first
         }
         try StudioLibrary.save(log, to: StudioLibrary.events(project))
-        try StudioLibrary.save(StudioProject(name: name, created: .now), to: StudioLibrary.document(project))
+        var document = StudioProject(name: name, created: .now)
+        document.addAutoZooms(events: log, duration: clock.duration)
+        try StudioLibrary.save(document, to: StudioLibrary.document(project))
         StudioLibrary.saveThumbnail(thumbnail, in: project)
     }
 

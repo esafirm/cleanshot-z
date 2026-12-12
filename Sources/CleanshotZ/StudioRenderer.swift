@@ -10,6 +10,24 @@ struct StudioCursorSprite {
     var size: CGSize
     /// Hotspot in points from the top left.
     var hotspot: CGPoint
+
+    /// The system arrow, for recordings whose log has no cursor image. Drawn into a bitmap at 4× because a
+    /// cursor image may have no bitmap of its own to hand out.
+    @MainActor
+    static var arrow: StudioCursorSprite? {
+        let cursor = NSCursor.arrow
+        let size = cursor.image.size
+        guard size.width > 0, size.height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 4), pixelsHigh: Int(size.height * 4),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        cursor.image.draw(in: CGRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage.map { StudioCursorSprite(image: CIImage(cgImage: $0), size: size, hotspot: cursor.hotSpot) }
+    }
 }
 
 /// What a Studio project renders from: the raw recording, its event log and cursor images. Loaded once per
@@ -62,9 +80,7 @@ final class StudioAssets: @unchecked Sendable {
             cursors[id] = StudioCursorSprite(image: image, size: CGSize(width: info.width, height: info.height),
                                              hotspot: CGPoint(x: info.hotspotX, y: info.hotspotY))
         }
-        let arrow = NSCursor.arrow.image.cgImage(forProposedRect: nil, context: nil, hints: nil).map {
-            StudioCursorSprite(image: CIImage(cgImage: $0), size: NSCursor.arrow.image.size, hotspot: NSCursor.arrow.hotSpot)
-        }
+        let arrow = StudioCursorSprite.arrow
         let wallpaper = NSScreen.main.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
             .flatMap { NSImage(contentsOf: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
         return StudioAssets(project: project, asset: asset, videoTrack: video, audioTracks: audio, videoSize: size,
@@ -92,6 +108,7 @@ final class StudioRenderState: @unchecked Sendable {
     let events: StudioEventLog
     let cursor: StudioCursorStyle
     let cursorPath: StudioCursorPath
+    let camera: StudioCamera
     private let sprites: [String: StudioCursorSprite]
     private let arrow: StudioCursorSprite?
     private let backdrop: CIImage
@@ -110,7 +127,13 @@ final class StudioRenderState: @unchecked Sendable {
         pointScale = events.width > 0 ? video.width / events.width : 1
         self.events = events
         cursor = project.cursor
-        cursorPath = StudioCursorPath(events: events, style: project.cursor)
+        let path = StudioCursorPath(events: events, style: project.cursor)
+        cursorPath = path
+        let layout = layout, unit = pointScale * layout.screen.width / video.width
+        camera = StudioCamera(zooms: project.zooms, timeline: timeline, canvas: layout.renderSize) { zoom, source in
+            path.position(at: zoom.follows ? source : zoom.start)
+                .map { Self.canvasPoint(layout: layout, unit: unit, x: $0.x, y: $0.y) }
+        }
         sprites = cursors
         self.arrow = arrow
         let canvas = CGRect(origin: .zero, size: layout.renderSize)
@@ -136,40 +159,64 @@ final class StudioRenderState: @unchecked Sendable {
 
     /// The finished frame at `outputTime`, given the recording's frame for that time.
     func render(screen frame: CIImage, outputTime: Double) -> CIImage {
+        compose(frame, outputTime: outputTime)
+    }
+
+    /// One frame: the screen and cursor seen through the zoom at `outputTime`, over the backdrop.
+    private func compose(_ frame: CIImage, outputTime: Double) -> CIImage {
         let source = timeline.sourceTime(output: outputTime)
+        let (level, _) = camera.view(at: outputTime)
+        let zoomed = level > 1.0001
+        let zoom = zoomed ? camera.transform(at: outputTime) : .identity
+        let canvas = CGRect(origin: .zero, size: layout.renderSize)
+        let screenRect = layout.screen.applying(zoom)
         let scale = layout.screen.width / video.width
         let origin = frame.extent.origin
+        // One transform from recording pixels to the zoomed frame, so the screen is sampled once and stays sharp.
         var layer = frame.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y)
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
-            .concatenating(CGAffineTransform(translationX: layout.screen.minX, y: layout.screen.minY)))
+            .concatenating(CGAffineTransform(translationX: layout.screen.minX, y: layout.screen.minY))
+            .concatenating(zoom))
         if cursor.visible {
             // Render pixels per point of the event log.
             let unit = pointScale * scale
             if let clickSprite {
                 for (click, progress) in events.activeClicks(at: source) {
-                    let center = point(x: click.x, y: click.y, unit: unit)
-                    layer = clickImage(clickSprite, at: center, progress: progress, unit: unit).composited(over: layer)
+                    let center = point(x: click.x, y: click.y, unit: unit).applying(zoom)
+                    layer = clickImage(clickSprite, at: center, progress: progress, unit: unit * level).composited(over: layer)
                 }
             }
             let opacity = cursorPath.opacity(at: source)
             if opacity > 0.001, let position = cursorPath.position(at: source),
                let sprite = events.cursorShape(at: source).flatMap({ sprites[$0] }) ?? arrow {
-                let tip = point(x: position.x, y: position.y, unit: unit)
-                var image = cursorImage(sprite, at: tip, unit: unit * cursor.size)
+                let tip = point(x: position.x, y: position.y, unit: unit).applying(zoom)
+                var image = cursorImage(sprite, at: tip, unit: unit * level * cursor.size)
                 if opacity < 0.999 { image = Self.faded(image, opacity) }
                 layer = image.composited(over: layer)
             }
         }
-        layer = layer.cropped(to: layout.screen)
-        guard let mask else { return layer.composited(over: backdrop) }
+        layer = layer.cropped(to: screenRect)
+        let back = zoomed ? backdrop.transformed(by: zoom).cropped(to: canvas) : backdrop
+        guard var mask else { return layer.composited(over: back).cropped(to: canvas) }
+        if zoomed {
+            let generator = CIFilter.roundedRectangleGenerator()
+            generator.extent = screenRect
+            generator.radius = Float(layout.cornerRadius * level)
+            generator.color = .white
+            mask = generator.outputImage ?? mask
+        }
         return layer.applyingFilter("CIBlendWithAlphaMask", parameters: [
-            kCIInputBackgroundImageKey: backdrop,
+            kCIInputBackgroundImageKey: back,
             kCIInputMaskImageKey: mask,
-        ])
+        ]).cropped(to: canvas)
     }
 
     /// A point in event log points, from the recording's top left, on the canvas.
     private func point(x: Double, y: Double, unit: CGFloat) -> CGPoint {
+        Self.canvasPoint(layout: layout, unit: unit, x: x, y: y)
+    }
+
+    static func canvasPoint(layout: StudioLayout, unit: CGFloat, x: Double, y: Double) -> CGPoint {
         CGPoint(x: layout.screen.minX + x * unit, y: layout.screen.maxY - y * unit)
     }
 

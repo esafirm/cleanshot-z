@@ -70,3 +70,172 @@ final class StudioCursorPathTests: XCTestCase {
         XCTAssertFalse(project.cursor.hidesWhenIdle)
     }
 }
+
+final class StudioSmartZoomTests: XCTestCase {
+    private func log(clicks: [(Double, Double)], typing: [Double] = []) -> StudioEventLog {
+        var log = StudioEventLog(width: 1000, height: 600, scale: 2)
+        log.clicks = clicks.map { .init(t: $0.0, x: $0.1, y: 100, button: .left, down: true) }
+            + clicks.map { .init(t: $0.0 + 0.1, x: $0.1, y: 100, button: .left, down: false) }
+        log.typing = typing
+        return log
+    }
+
+    func testNearbyClicksZoomTogether() {
+        let zooms = StudioZoom.auto(from: log(clicks: [(3, 100), (4, 150), (5.5, 200)]), duration: 20)
+        XCTAssertEqual(zooms.count, 1)
+        XCTAssertEqual(zooms[0].start, 2.5, accuracy: 1e-9)
+        XCTAssertEqual(zooms[0].end, 7, accuracy: 1e-9)
+        XCTAssertTrue(zooms[0].auto)
+        XCTAssertEqual(zooms[0].scale, StudioZoom.defaultScale)
+    }
+
+    func testFarApartClicksZoomSeparately() {
+        let zooms = StudioZoom.auto(from: log(clicks: [(2, 100), (10, 100), (16, 900)]), duration: 20)
+        XCTAssertEqual(zooms.count, 3)
+    }
+
+    func testOverlappingZoomsMerge() {
+        // Far apart on screen makes two clusters, but their spans overlap, so it's one zoom that pans across.
+        let zooms = StudioZoom.auto(from: log(clicks: [(2, 100), (3, 900)]), duration: 20)
+        XCTAssertEqual(zooms.count, 1)
+        XCTAssertEqual(zooms[0].start, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(zooms[0].end, 4.5, accuracy: 1e-9)
+    }
+
+    func testTypingBurstZooms() {
+        let few = StudioZoom.auto(from: log(clicks: [], typing: [1, 1.2, 1.4]), duration: 20)
+        XCTAssertTrue(few.isEmpty, "A few key presses aren't typing")
+        let burst = StudioZoom.auto(from: log(clicks: [], typing: stride(from: 5.0, through: 7, by: 0.25).map { $0 }), duration: 20)
+        XCTAssertEqual(burst.count, 1)
+        XCTAssertEqual(burst[0].start, 4.5, accuracy: 1e-9)
+        XCTAssertEqual(burst[0].end, 8, accuracy: 1e-9)
+    }
+
+    func testZoomsStayInsideTheRecording() {
+        let zooms = StudioZoom.auto(from: log(clicks: [(0.1, 100), (9.9, 800)]), duration: 10)
+        XCTAssertEqual(zooms.count, 2)
+        XCTAssertEqual(zooms[0].start, 0)
+        XCTAssertEqual(zooms[1].end, 10)
+        XCTAssertGreaterThanOrEqual(zooms[1].duration, StudioZoom.minimumLength)
+    }
+
+    func testAutoZoomsAreAddedOnce() {
+        var project = StudioProject(name: "Test", created: .now)
+        let events = log(clicks: [(3, 100)])
+        project.addAutoZooms(events: events, duration: 10)
+        XCTAssertEqual(project.zooms.count, 1)
+        XCTAssertTrue(project.autoZoomed)
+        project.zooms = []
+        project.addAutoZooms(events: events, duration: 10)
+        XCTAssertTrue(project.zooms.isEmpty, "Deleted zooms don't come back")
+    }
+
+    func testOldProjectsGetZoomsOnce() throws {
+        let old = #"{"version":2,"name":"Old","created":"2026-12-01T10:00:00Z"}"#
+        let project = try StudioLibrary.decodeProject(Data(old.utf8))
+        XCTAssertFalse(project.autoZoomed)
+        XCTAssertTrue(project.zooms.isEmpty)
+    }
+}
+
+final class StudioCameraTests: XCTestCase {
+    private let canvas = CGSize(width: 1000, height: 500)
+
+    private func camera(_ zooms: [StudioZoom], duration: Double = 10, clips: [StudioClip] = [],
+                        target: @escaping (StudioZoom, Double) -> CGPoint? = { _, _ in CGPoint(x: 900, y: 250) }) -> StudioCamera {
+        StudioCamera(zooms: zooms, timeline: StudioTimeline(clips: clips, sourceDuration: duration), canvas: canvas, target: target)
+    }
+
+    func testNoZoomShowsTheWholeCanvas() {
+        let view = camera([]).view(at: 3)
+        XCTAssertEqual(view.level, 1)
+        XCTAssertEqual(view.center, CGPoint(x: 500, y: 250))
+        XCTAssertEqual(camera([]).transform(at: 3), .identity)
+    }
+
+    func testZoomEasesInAndOut() {
+        let cam = camera([StudioZoom(start: 2, end: 6, scale: 2)])
+        XCTAssertEqual(cam.view(at: 1).level, 1)
+        XCTAssertEqual(cam.view(at: 2.3).level, 1.5, accuracy: 0.02, "Halfway through the ease in")
+        XCTAssertEqual(cam.view(at: 4).level, 2, accuracy: 1e-6)
+        XCTAssertEqual(cam.view(at: 7).level, 1)
+    }
+
+    func testViewStaysInsideTheCanvas() {
+        // The cursor sits near the right edge: the view stops at the edge rather than showing past it.
+        let view = camera([StudioZoom(start: 0, end: 10, scale: 2)]).view(at: 5)
+        XCTAssertEqual(view.center.x, 750, accuracy: 1e-6)
+        XCTAssertEqual(view.center.y, 250, accuracy: 1e-6)
+    }
+
+    func testFollowsTheCursorSmoothly() {
+        // The cursor jumps from the left to the middle at 5 seconds.
+        let cam = camera([StudioZoom(start: 0, end: 10, scale: 4)]) { _, source in
+            CGPoint(x: source < 5 ? 300 : 500, y: 250)
+        }
+        XCTAssertEqual(cam.view(at: 4.9).center.x, 300, accuracy: 1)
+        let moving = cam.view(at: 5.1).center.x
+        XCTAssertGreaterThan(moving, 300)
+        XCTAssertLessThan(moving, 480, "The pan eases rather than jumping")
+        XCTAssertEqual(cam.view(at: 7).center.x, 500, accuracy: 2)
+    }
+
+    func testSmallMovesInsideTheDeadZoneDontPan() {
+        let cam = camera([StudioZoom(start: 0, end: 10, scale: 2)]) { _, source in
+            CGPoint(x: source < 5 ? 400 : 450, y: 250)
+        }
+        // At 2× the view is 500 wide, so a 50 point move stays inside the middle half.
+        XCTAssertEqual(cam.view(at: 8).center.x, 400, accuracy: 1)
+    }
+
+    func testZoomsFollowCutsInSourceTime() {
+        // The zoom covers 6–8 of the recording. With 0–5 cut away it plays at 1–3 of the edited video.
+        let cam = camera([StudioZoom(start: 6, end: 8, scale: 2)], clips: [.init(start: 5, end: 10)])
+        XCTAssertEqual(cam.view(at: 2).level, 2, accuracy: 0.01)
+        XCTAssertEqual(cam.view(at: 4).level, 1)
+    }
+}
+
+final class StudioZoomRenderTests: XCTestCase {
+    /// A 200×100 red recording with 20 pixels of blue padding, a 10 pixel green cursor at point (25, 10), and a
+    /// 2× zoom over the whole 3 seconds.
+    private func render(at time: Double, zoomed: Bool) throws -> CGImage {
+        var project = StudioProject(name: "Test", created: .now)
+        project.background = StudioBackground(visible: true, fill: .solid(3), padding: 0.1, cornerRadius: 0, shadow: false, aspect: .auto)
+        project.cursor.size = 1
+        if zoomed { project.zooms = [StudioZoom(start: 0, end: 3, scale: 2)] }
+        var events = StudioEventLog(width: 100, height: 50, scale: 2)
+        events.cursor = [.init(t: 0, x: 25, y: 10)]
+        events.cursorShapes = [.init(t: 0, id: "dot")]
+        let sprite = StudioCursorSprite(image: CIImage(color: .green).cropped(to: CGRect(x: 0, y: 0, width: 10, height: 10)),
+                                        size: CGSize(width: 5, height: 5), hotspot: .zero)
+        let state = StudioRenderState(project: project, video: CGSize(width: 200, height: 100), duration: 3, events: events,
+                                      cursors: ["dot": sprite], arrow: nil, wallpaper: nil, box: (3840, 2160))
+        let frame = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let image = state.render(screen: frame, outputTime: time)
+        return try XCTUnwrap(CIContext().createCGImage(image, from: CGRect(origin: .zero, size: state.layout.renderSize),
+                                                       format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)))
+    }
+
+    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (Int, Int, Int) {
+        var data = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: -x, y: -y, width: image.width, height: image.height))
+        return (Int(data[0]), Int(data[1]), Int(data[2]))
+    }
+
+    func testZoomFillsTheFrameAroundTheCursor() throws {
+        let plain = try render(at: 1, zoomed: false)
+        let zoomed = try render(at: 1, zoomed: true)
+        XCTAssertEqual(zoomed.width, 240, "Zooming keeps the frame size")
+        // Pixel (60, 5) is padding without the zoom. Zoomed 2× around the cursor at canvas (70, 100), it shows
+        // canvas (40, 67.5), inside the screen.
+        let before = pixel(plain, 60, 5), after = pixel(zoomed, 60, 5)
+        XCTAssertTrue(before.2 > 200 && before.0 < 40, "Padding is blue, got \(before)")
+        XCTAssertTrue(after.0 > 200 && after.2 < 40, "Zoomed in on the screen, got \(after)")
+        // The cursor tip lands in the middle of the frame, now 20 pixels big.
+        let cursor = pixel(zoomed, 135, 55)
+        XCTAssertTrue(cursor.1 > 200 && cursor.0 < 40, "The cursor grows with the zoom, got \(cursor)")
+    }
+}
