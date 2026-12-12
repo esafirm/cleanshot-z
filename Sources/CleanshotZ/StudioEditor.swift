@@ -575,6 +575,17 @@ private struct StudioInspector: View {
                         .frame(width: 36, alignment: .trailing)
                 }
             }
+            section("Smoothing") {
+                HStack {
+                    Slider(value: model.binding(\.cursor.smoothing), in: 0...1)
+                    Text(model.project.cursor.smoothing < 0.01 ? "Off" : "\(Int((model.project.cursor.smoothing * 100).rounded()))%")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+            }
+            Toggle("Hide when idle", isOn: model.binding(\.cursor.hidesWhenIdle))
+                .help("Fade the cursor out after it rests for 2 seconds")
             section("Click effect") {
                 Picker("Click effect", selection: model.binding(\.cursor.clickStyle)) {
                     Text("None").tag(StudioCursorStyle.ClickStyle.none)

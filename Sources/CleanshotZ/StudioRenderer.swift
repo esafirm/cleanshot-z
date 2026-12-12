@@ -91,6 +91,7 @@ final class StudioRenderState: @unchecked Sendable {
     let pointScale: CGFloat
     let events: StudioEventLog
     let cursor: StudioCursorStyle
+    let cursorPath: StudioCursorPath
     private let sprites: [String: StudioCursorSprite]
     private let arrow: StudioCursorSprite?
     private let backdrop: CIImage
@@ -109,6 +110,7 @@ final class StudioRenderState: @unchecked Sendable {
         pointScale = events.width > 0 ? video.width / events.width : 1
         self.events = events
         cursor = project.cursor
+        cursorPath = StudioCursorPath(events: events, style: project.cursor)
         sprites = cursors
         self.arrow = arrow
         let canvas = CGRect(origin: .zero, size: layout.renderSize)
@@ -149,10 +151,13 @@ final class StudioRenderState: @unchecked Sendable {
                     layer = clickImage(clickSprite, at: center, progress: progress, unit: unit).composited(over: layer)
                 }
             }
-            if let position = events.cursorPosition(at: source),
+            let opacity = cursorPath.opacity(at: source)
+            if opacity > 0.001, let position = cursorPath.position(at: source),
                let sprite = events.cursorShape(at: source).flatMap({ sprites[$0] }) ?? arrow {
                 let tip = point(x: position.x, y: position.y, unit: unit)
-                layer = cursorImage(sprite, at: tip, unit: unit * cursor.size).composited(over: layer)
+                var image = cursorImage(sprite, at: tip, unit: unit * cursor.size)
+                if opacity < 0.999 { image = Self.faded(image, opacity) }
+                layer = image.composited(over: layer)
             }
         }
         layer = layer.cropped(to: layout.screen)
@@ -179,14 +184,20 @@ final class StudioRenderState: @unchecked Sendable {
             .concatenating(CGAffineTransform(translationX: x, y: y)))
     }
 
+    static func faded(_ image: CIImage, _ alpha: Double) -> CIImage {
+        // Color matrices work on unpremultiplied color, so scaling alpha alone fades the image.
+        image.applyingFilter("CIColorMatrix", parameters: [
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
+        ])
+    }
+
     private func clickImage(_ sprite: CIImage, at center: CGPoint, progress: Double, unit: CGFloat) -> CIImage {
         // Grows quickly, then fades while it settles.
         let eased = 1 - pow(1 - progress, 3)
         let radius = Self.clickDiameter / 2 * cursor.clickSize * unit * (0.4 + 0.6 * eased)
         let scale = radius * 2 / Self.spritePixels
         let alpha = 1 - progress
-        return sprite
-            .applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)])
+        return Self.faded(sprite, alpha)
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale)
                 .concatenating(CGAffineTransform(translationX: center.x - radius, y: center.y - radius)))
     }

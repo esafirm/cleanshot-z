@@ -56,6 +56,10 @@ struct StudioCursorStyle: Codable, Equatable {
     var clickColor = StudioColor(red: 0, green: 0.48, blue: 1)
     /// Times the default click size.
     var clickSize = 1.0
+    /// How much the cursor path is smoothed, from 0 (as recorded) to 1.
+    var smoothing = 0.5
+    /// Fades the cursor out after it rests for a while.
+    var hidesWhenIdle = false
 }
 
 /// The canvas around the screen.
