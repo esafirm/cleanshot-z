@@ -440,7 +440,7 @@ private struct TrimTimeline: View {
 }
 
 /// The video itself, without AVKit's own controls.
-private struct PlayerSurface: NSViewRepresentable {
+struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
 
     func makeNSView(context: Context) -> AVPlayerView {

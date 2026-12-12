@@ -107,7 +107,7 @@ final class CaptureHistory: ObservableObject {
     func addStudio(_ project: URL, thumbnail: CGImage?) {
         let id = UUID()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = (try? StudioLibrary.load(StudioProject.self, from: StudioLibrary.document(project)))?.name
+        let name = (try? StudioLibrary.loadProject(project))?.name
         let entry = HistoryEntry(id: id, date: .now, kind: .studio, name: name ?? "Studio Recording", file: "",
                                  width: thumbnail?.width ?? 0, height: thumbnail?.height ?? 0, project: project.path)
         if let thumbnail { saveThumbnail(thumbnail, id: id) }

@@ -1,6 +1,6 @@
 # Studio Mode plan
 
-Status: **plan, nothing built yet.** Review this before any code lands.
+Status: **phases 1 and 2 built**, not yet checked on a live screen. Phases 3 to 9 are still a plan.
 
 Studio Mode is the headline of CleanShot X 5.0 ("Introducing Studio Mode and a brand-new Video Editor"). It turns a plain screen recording into a polished video: Smart Zooms, a smooth cursor, motion blur, backgrounds, keystrokes and camera that can be changed after recording, cutting, and fast hardware export. This doc plans the Cleanshot Z version.
 
@@ -176,8 +176,8 @@ Settings already match the 5.0 sidebar style. The remaining work:
 Each phase builds, passes `swift test`, and gets checked on a live screen before the next. One commit per feature.
 
 1. **Studio capture.** Recording options row, `StudioRecording` for area, display and window recordings (raw screen, event log, camera file, clock sync), project folder, history `.studio` kind, the "Keep Studio projects" limit and its picker, Quick Access with Edit in Studio, and a bare Studio window that plays `screen.mp4`.
-   Until phase 2, Quick Access Play, Copy, Show in Finder and drag use the raw `screen.mp4`, which has no cursor.
 2. **Renderer, editor shell and export.** `StudioTimeline` time map, `StudioCompositor`, backgrounds, cursor from the log with size and click effects, trim, inspector, autosave, undo, `StudioExporter` with hardware H.264/HEVC. First version worth using.
+   Built with an inspector for Background and Cursor, the aspect preset in the title bar, and trim on a filmstrip of the raw recording (source time, so phase 5 may move it to output time). A new recording renders with the defaults into the capture folder before Quick Access shows, so Play, Copy, Show in Finder and drag use the rendered video. An export from the editor takes the place of that card in Quick Access. Hide when idle moves to phase 3 with smoothing.
 3. **Smooth cursor.**
 4. **Smart Zooms.** Auto generation, zoom track, viewport.
 5. **Advanced editing.** Split and delete clips, zooms follow cuts.

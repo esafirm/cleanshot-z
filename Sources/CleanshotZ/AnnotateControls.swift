@@ -29,13 +29,7 @@ struct BackgroundPanel: View {
                 }
 
                 section("Backdrop") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(stride(from: 0, to: Self.fills.count, by: 4)), id: \.self) { start in
-                            HStack(spacing: 8) {
-                                ForEach(Self.fills[start..<min(start + 4, Self.fills.count)], id: \.self) { swatch($0) }
-                            }
-                        }
-                    }
+                    BackgroundFillGrid(selected: document.background?.fill) { fill in update { $0.fill = fill } }
                 }
 
                 section("Padding") {
@@ -65,6 +59,22 @@ struct BackgroundPanel: View {
             content()
         }
     }
+}
+
+/// The backdrop swatches: gradients, the wallpaper and solid colors, four to a row.
+struct BackgroundFillGrid: View {
+    let selected: BackgroundStyle.Fill?
+    let select: (BackgroundStyle.Fill) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(stride(from: 0, to: Self.fills.count, by: 4)), id: \.self) { start in
+                HStack(spacing: 8) {
+                    ForEach(Self.fills[start..<min(start + 4, Self.fills.count)], id: \.self) { swatch($0) }
+                }
+            }
+        }
+    }
 
     private static let fills: [BackgroundStyle.Fill] = BackgroundStyle.gradients.indices.map { .gradient($0) }
         + [.wallpaper] + BackgroundStyle.solids.indices.map { .solid($0) }
@@ -86,9 +96,9 @@ struct BackgroundPanel: View {
     }
 
     private func swatch(_ fill: BackgroundStyle.Fill) -> some View {
-        let selected = document.background?.fill == fill
+        let isSelected = selected == fill
         return Button {
-            update { $0.fill = fill }
+            select(fill)
         } label: {
             swatchFill(fill)
                 .frame(width: 44, height: 44)
@@ -97,7 +107,7 @@ struct BackgroundPanel: View {
                     RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.12))
                 }
                 .overlay {
-                    if selected {
+                    if isSelected {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(Color.accentColor, lineWidth: 2.5)
                             .padding(-4)

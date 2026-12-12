@@ -181,7 +181,9 @@ enum Compressor {
         }
     }
 
-    private static func pump(_ output: AVAssetReaderOutput, into input: AVAssetWriterInput, label: String) async {
+    /// Copies samples from `output` into `input` until the output runs dry. `progress` gets each sample's time.
+    static func pump(_ output: AVAssetReaderOutput, into input: AVAssetWriterInput, label: String,
+                     progress: (@Sendable (CMTime) -> Void)? = nil) async {
         let queue = DispatchQueue(label: "Cleanshot Z compress \(label)")
         // Both are only touched on this serial queue.
         nonisolated(unsafe) let input = input, output = output
@@ -196,6 +198,7 @@ enum Compressor {
                         continuation.resume()
                         return
                     }
+                    progress?(CMSampleBufferGetPresentationTimeStamp(buffer))
                 }
             }
         }

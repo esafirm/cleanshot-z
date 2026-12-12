@@ -1,13 +1,149 @@
 import AppKit
 import AVKit
 
-/// The edits of a Studio recording, saved as `project.json`. Later phases add the edit model.
+/// The edits of a Studio recording, saved as `project.json`. The files of the recording are never changed,
+/// so every edit can be undone or changed again later.
 struct StudioProject: Codable, Equatable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     var version = currentVersion
     var name: String
     var created: Date
+    /// Kept parts of `screen.mp4`, in order. Empty keeps the whole recording.
+    var clips: [StudioClip] = []
+    var cursor = StudioCursorStyle()
+    var background = StudioBackground()
+    var export = StudioExportSettings()
+}
+
+/// A kept part of the raw recording, in seconds of `screen.mp4`.
+struct StudioClip: Codable, Equatable {
+    var start: Double
+    var end: Double
+
+    var duration: Double { end - start }
+}
+
+struct StudioColor: Codable, Equatable {
+    var red: Double
+    var green: Double
+    var blue: Double
+    var alpha: Double = 1
+
+    init(red: Double, green: Double, blue: Double, alpha: Double = 1) {
+        (self.red, self.green, self.blue, self.alpha) = (red, green, blue, alpha)
+    }
+
+    init(_ color: NSColor) {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        self.init(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent, alpha: rgb.alphaComponent)
+    }
+
+    var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+    var nsColor: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+}
+
+/// The cursor drawn from the event log.
+struct StudioCursorStyle: Codable, Equatable {
+    enum ClickStyle: String, Codable, CaseIterable {
+        case none, ring, filled
+    }
+
+    var visible = true
+    /// Times the cursor's size on screen.
+    var size = 1.5
+    var clickStyle = ClickStyle.ring
+    var clickColor = StudioColor(red: 0, green: 0.48, blue: 1)
+    /// Times the default click size.
+    var clickSize = 1.0
+}
+
+/// The canvas around the screen.
+struct StudioBackground: Codable, Equatable {
+    enum Aspect: String, Codable, CaseIterable {
+        case auto, wide, classic, square, vertical
+
+        var label: String {
+            switch self {
+            case .auto: "Auto"
+            case .wide: "16:9"
+            case .classic: "4:3"
+            case .square: "1:1"
+            case .vertical: "9:16"
+            }
+        }
+
+        /// Width over height, or nil to follow the recording.
+        var ratio: Double? {
+            switch self {
+            case .auto: nil
+            case .wide: 16.0 / 9
+            case .classic: 4.0 / 3
+            case .square: 1
+            case .vertical: 9.0 / 16
+            }
+        }
+    }
+
+    /// Off shows the screen alone, edge to edge.
+    var visible = true
+    var fill = BackgroundStyle.Fill.gradient(0)
+    /// Padding as a share of the recording's longer side.
+    var padding = 0.06
+    /// Corner radius as a share of the recording's shorter side.
+    var cornerRadius = 0.02
+    var shadow = true
+    var aspect = Aspect.auto
+}
+
+struct StudioExportSettings: Codable, Equatable {
+    enum Codec: String, Codable, CaseIterable {
+        case h264, hevc
+
+        var label: String { self == .h264 ? "H.264" : "HEVC" }
+    }
+
+    enum Resolution: String, Codable, CaseIterable {
+        case original, uhd, fullHD, hd
+
+        var label: String {
+            switch self {
+            case .original: "Original"
+            case .uhd: "4K"
+            case .fullHD: "1080p"
+            case .hd: "720p"
+            }
+        }
+
+        /// The box the video has to fit in, as long side by short side.
+        var box: (Double, Double) {
+            switch self {
+            case .original, .uhd: (3840, 2160)
+            case .fullHD: (1920, 1080)
+            case .hd: (1280, 720)
+            }
+        }
+    }
+
+    enum Quality: String, Codable, CaseIterable {
+        case high, medium, low
+
+        var label: String { rawValue.capitalized }
+
+        /// H.264 bits per pixel per frame. Screen content compresses well, so these are modest.
+        var bitsPerPixel: Double {
+            switch self {
+            case .high: 0.1
+            case .medium: 0.06
+            case .low: 0.035
+            }
+        }
+    }
+
+    var codec = Codec.h264
+    var resolution = Resolution.original
+    var fps = 60
+    var quality = Quality.high
 }
 
 /// Where Studio projects live, and the files inside one.
@@ -55,6 +191,13 @@ enum StudioLibrary {
         return total
     }
 
+    /// Writes the picture History shows for the project.
+    static func saveThumbnail(_ thumbnail: NSImage?, in project: URL) {
+        guard let image = thumbnail?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: Self.thumbnail(project))
+    }
+
     static func save<T: Encodable>(_ value: T, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -66,6 +209,34 @@ enum StudioLibrary {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(type, from: Data(contentsOf: url))
+    }
+
+    /// Loads `project.json`. Settings missing from an older file take their defaults, so a project saved by an
+    /// earlier version keeps opening as the edit model grows.
+    static func loadProject(_ project: URL) throws -> StudioProject {
+        try decodeProject(Data(contentsOf: document(project)))
+    }
+
+    static func decodeProject(_ data: Data) throws -> StudioProject {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let defaults = try JSONSerialization.jsonObject(with: encoder.encode(StudioProject(name: "", created: .now)))
+        let saved = try JSONSerialization.jsonObject(with: data)
+        let merged = try JSONSerialization.data(withJSONObject: merge(defaults, saved))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var project = try decoder.decode(StudioProject.self, from: merged)
+        project.version = max(project.version, StudioProject.currentVersion)
+        return project
+    }
+
+    /// `saved` with the keys it lacks filled in from `defaults`, at every level.
+    private static func merge(_ defaults: Any, _ saved: Any) -> Any {
+        guard let defaults = defaults as? [String: Any], var saved = saved as? [String: Any] else { return saved }
+        for (key, value) in defaults {
+            saved[key] = saved[key].map { merge(value, $0) } ?? value
+        }
+        return saved
     }
 }
 
@@ -145,10 +316,7 @@ final class StudioSession {
         }
         try StudioLibrary.save(log, to: StudioLibrary.events(project))
         try StudioLibrary.save(StudioProject(name: name, created: .now), to: StudioLibrary.document(project))
-        if let image = thumbnail?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
-            try? png.write(to: StudioLibrary.thumbnail(project))
-        }
+        StudioLibrary.saveThumbnail(thumbnail, in: project)
     }
 
     /// Removes the project folder, for a deleted or failed recording.
@@ -158,42 +326,25 @@ final class StudioSession {
     }
 }
 
-/// The Studio window. For now it plays the raw screen recording. The editor arrives in the next phase.
-@MainActor
-final class StudioWindow: NSObject, NSWindowDelegate {
-    let project: URL
-    private let window: NSWindow
-    private let player: AVPlayer
-    var onClose: (() -> Void)?
-
-    init(project: URL) {
-        self.project = project
-        player = AVPlayer(url: StudioLibrary.screen(project))
-        let name = (try? StudioLibrary.load(StudioProject.self, from: StudioLibrary.document(project)))?.name ?? "Studio"
-        window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 600),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                          backing: .buffered, defer: false)
-        super.init()
-        window.title = name
-        window.subtitle = "Studio"
-        window.isReleasedWhenClosed = false
-        window.minSize = CGSize(width: 480, height: 320)
-        window.delegate = self
-        let view = AVPlayerView()
-        view.player = player
-        view.controlsStyle = .floating
-        window.contentView = view
-        window.setFrameAutosaveName("Studio")
+/// Saved as one string, like "gradient 2", so a project file stays readable and merges cleanly with defaults.
+extension BackgroundStyle.Fill: Codable {
+    init(from decoder: Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        let parts = text.split(separator: " ")
+        let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+        switch parts.first {
+        case "solid": self = .solid(index)
+        case "wallpaper": self = .wallpaper
+        default: self = .gradient(index)
+        }
     }
 
-    func show() {
-        if !window.isVisible { window.center() }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        player.pause()
-        onClose?()
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case let .gradient(index): try container.encode("gradient \(index)")
+        case let .solid(index): try container.encode("solid \(index)")
+        case .wallpaper: try container.encode("wallpaper")
+        }
     }
 }

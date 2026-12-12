@@ -140,7 +140,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var recording: Recording?
     /// The event log and camera file of a Studio recording in progress.
     private var studio: StudioSession?
-    private var studioWindows: [StudioWindow] = []
+    private var studioWindows: [StudioEditorWindow] = []
     private var captureInProgress = false
     private var requestedPermission = false
     private var quitAfterRecording = false
@@ -1073,6 +1073,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                     // The screen file is fine without its events, so the project is kept.
                     showSaveError("Couldn’t save the Studio events", error)
                 }
+                if !quitAfterRecording, let rendered = await renderStudio(session.project, name: session.name) {
+                    video = await VideoPreview.load(rendered)
+                    StudioLibrary.saveThumbnail(video.thumbnail, in: session.project)
+                }
                 video.project = session.project
                 if quitAfterRecording {
                     history.add(.recording(video))
@@ -1088,6 +1092,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
+    /// Renders a new Studio recording with the default edits into the capture folder, so Quick Access can share
+    /// it right away. Returns nil when that fails, and Quick Access shows the raw recording instead.
+    private func renderStudio(_ project: URL, name: String) async -> URL? {
+        showToast(symbol: "sparkles.tv", title: "Rendering Studio recording…")
+        do {
+            let assets = try await StudioAssets.load(project)
+            let document = (try? StudioLibrary.loadProject(project)) ?? StudioProject(name: name, created: .now)
+            let url = availableFile("\(name).mp4", in: outputFolder)
+            try await StudioExporter.export(document, assets: assets, to: url)
+            return url
+        } catch {
+            showError("Couldn’t render the Studio recording", "\(error.localizedDescription) Quick Access shows the raw recording instead.")
+            return nil
+        }
+    }
+
     /// Opens a Studio project, or brings its window forward when it's already open.
     func openStudio(_ project: URL) {
         guard FileManager.default.fileExists(atPath: StudioLibrary.screen(project).path) else {
@@ -1098,10 +1118,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             open.show()
             return
         }
-        let window = StudioWindow(project: project)
+        let name = (try? StudioLibrary.loadProject(project))?.name ?? "Studio Recording"
+        let window = StudioEditorWindow(project: project) { [weak self] fileExtension in
+            guard let self else { return FileManager.default.temporaryDirectory.appendingPathComponent("\(name).\(fileExtension)") }
+            return availableFile("\(name).\(fileExtension)", in: outputFolder)
+        }
         window.onClose = { [weak self, weak window] in self?.studioWindows.removeAll { $0 === window } }
+        window.onExport = { [weak self] url in self?.showStudioExport(url, project: project) }
         studioWindows.append(window)
         window.show()
+    }
+
+    /// Shows a Studio export in Quick Access in place of earlier ones from the same project.
+    private func showStudioExport(_ url: URL, project: URL) {
+        Task {
+            var video = await VideoPreview.load(url)
+            video.project = project
+            StudioLibrary.saveThumbnail(video.thumbnail, in: project)
+            items.removeAll { if case let .recording(item) = $0 { item.project == project } else { false } }
+            itemIndex = max(0, min(itemIndex, items.count - 1))
+            show(.recording(video), on: NSScreen.atPointer, record: false)
+        }
     }
 
     /// Projects that must not be pruned: the ones open in Studio and the one being recorded.
