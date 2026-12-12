@@ -6,7 +6,17 @@ import SwiftUI
 @MainActor
 final class StudioEditorModel: ObservableObject {
     enum Tab: String, CaseIterable {
-        case background = "Background", cursor = "Cursor", zoom = "Zoom"
+        case background = "Background", cursor = "Cursor", zoom = "Zoom", camera = "Camera", keystrokes = "Keystrokes"
+
+        var symbol: String {
+            switch self {
+            case .background: "photo"
+            case .cursor: "cursorarrow"
+            case .zoom: "plus.magnifyingglass"
+            case .camera: "video"
+            case .keystrokes: "command"
+            }
+        }
     }
 
     let projectURL: URL
@@ -34,7 +44,7 @@ final class StudioEditorModel: ObservableObject {
     /// The setting changed last and when, so a slider drag undoes as one step.
     private var lastEdit: (key: AnyKeyPath, time: Date)?
     private var dirty = false
-    private var trackID = kCMPersistentTrackID_Invalid
+    private var tracks = StudioTracks.none
     private var compositionDuration = CMTime.zero
     private var observer: Any?
     private var saveTask: Task<Void, Never>?
@@ -65,6 +75,8 @@ final class StudioEditorModel: ObservableObject {
     var hasCuts: Bool { timeline.clips.count > 1 || timeline.duration < sourceDuration - 0.01 }
     var isExporting: Bool { exportProgress != nil }
     var hasCursorData: Bool { !(assets?.events.cursor.isEmpty ?? true) }
+    var hasCamera: Bool { assets?.camera != nil }
+    var keyCount: Int { assets?.events.keys.count ?? 0 }
     /// Where the playhead is in the edited video.
     var outputTime: Double { timeline.outputTime(source: playhead) ?? 0 }
     var exportSize: CGSize? { assets.map { StudioExporter.renderSize(project, video: $0.videoSize) } }
@@ -291,8 +303,8 @@ final class StudioEditorModel: ObservableObject {
         guard let assets else { return }
         let resume = isPlaying
         do {
-            let (composition, trackID) = try StudioComposition.make(assets, timeline: timeline)
-            self.trackID = trackID
+            let (composition, tracks) = try StudioComposition.make(assets, timeline: timeline)
+            self.tracks = tracks
             compositionDuration = composition.duration
             let item = AVPlayerItem(asset: composition)
             item.videoComposition = videoComposition(assets)
@@ -313,7 +325,7 @@ final class StudioEditorModel: ObservableObject {
 
     private func videoComposition(_ assets: StudioAssets) -> AVVideoComposition {
         let state = StudioRenderState(project: project, assets: assets, box: Self.previewBox)
-        return StudioComposition.videoComposition(trackID: trackID, duration: compositionDuration, state: state, fps: assets.frameRate)
+        return StudioComposition.videoComposition(tracks, duration: compositionDuration, state: state, fps: assets.frameRate)
     }
 
     private func loadFrames(_ assets: StudioAssets) async {
@@ -628,19 +640,28 @@ private struct StudioInspector: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("Inspector", selection: $model.tab) {
-                ForEach(StudioEditorModel.Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(StudioEditorModel.Tab.allCases, id: \.self) { tab in
+                    Image(systemName: tab.symbol).help(tab.rawValue).tag(tab)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(.horizontal, 16)
             .padding(.top, 52)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
+            Text(model.tab.rawValue)
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     switch model.tab {
                     case .background: background
                     case .cursor: cursor
                     case .zoom: zoom
+                    case .camera: camera
+                    case .keystrokes: keystrokes
                     }
                 }
                 .padding(16)
@@ -668,6 +689,116 @@ private struct StudioInspector: View {
             Toggle("Shadow", isOn: model.binding(\.background.shadow))
         }
         .disabled(!model.project.background.visible)
+    }
+
+    @ViewBuilder
+    private var camera: some View {
+        if model.assets != nil, !model.hasCamera {
+            Text("This recording has no camera. Turn the camera on in the recording options to record one.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Toggle("Show camera", isOn: model.binding(\.camera.visible))
+                .toggleStyle(.switch)
+            Group {
+                section("Shape") {
+                    Picker("Shape", selection: model.binding(\.camera.shape)) {
+                        ForEach(StudioCameraStyle.Shape.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                section("Size") {
+                    Picker("Size", selection: model.binding(\.camera.size)) {
+                        ForEach(StudioCameraStyle.Size.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                section("Position") {
+                    Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                        GridRow {
+                            cornerButton(.topLeft)
+                            cornerButton(.topRight)
+                        }
+                        GridRow {
+                            cornerButton(.bottomLeft)
+                            cornerButton(.bottomRight)
+                        }
+                    }
+                }
+                Toggle("Mirror", isOn: model.binding(\.camera.mirrored))
+                    .help("Flip the camera like a mirror, the way the bubble showed it while recording")
+            }
+            .disabled(!model.project.camera.visible)
+        }
+    }
+
+    private func cornerButton(_ corner: StudioCameraStyle.Corner) -> some View {
+        let selected = model.project.camera.corner == corner
+        let top = corner == .topLeft || corner == .topRight
+        let left = corner == .topLeft || corner == .bottomLeft
+        return Button {
+            model.edit(\.camera.corner, corner)
+        } label: {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.secondary.opacity(selected ? 0.25 : 0.1))
+                .overlay(alignment: Alignment(horizontal: left ? .leading : .trailing, vertical: top ? .top : .bottom)) {
+                    Circle()
+                        .fill(selected ? Color.accentColor : Color.secondary)
+                        .frame(width: 12, height: 12)
+                        .padding(6)
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2)
+                }
+                .frame(width: 72, height: 44)
+        }
+        .buttonStyle(.plain)
+        .help(corner.label)
+    }
+
+    @ViewBuilder
+    private var keystrokes: some View {
+        if model.assets != nil, model.keyCount == 0 {
+            Text("No shortcuts were pressed in this recording. Studio logs shortcuts when Cleanshot Z has Accessibility access.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Toggle("Show shortcuts", isOn: model.binding(\.keystrokes.visible))
+                .toggleStyle(.switch)
+            Group {
+                section("Position") {
+                    Picker("Position", selection: model.binding(\.keystrokes.position)) {
+                        ForEach(StudioKeystrokeStyle.Position.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                section("Size") {
+                    Picker("Size", selection: model.binding(\.keystrokes.size)) {
+                        ForEach(StudioKeystrokeStyle.Size.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                section("Style") {
+                    Picker("Style", selection: model.binding(\.keystrokes.dark)) {
+                        Text("Dark").tag(true)
+                        Text("Light").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                Text(model.keyCount == 1 ? "1 shortcut in this recording." : "\(model.keyCount) shortcuts in this recording.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!model.project.keystrokes.visible)
+        }
     }
 
     @ViewBuilder

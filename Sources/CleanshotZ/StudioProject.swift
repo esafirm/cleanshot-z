@@ -17,6 +17,8 @@ struct StudioProject: Codable, Equatable {
     var zooms: [StudioZoom] = []
     /// Set once the automatic zooms were added, so they are added only once.
     var autoZoomed = false
+    var keystrokes = StudioKeystrokeStyle()
+    var camera = StudioCameraStyle()
     var export = StudioExportSettings()
 }
 
@@ -86,6 +88,66 @@ struct StudioCursorStyle: Codable, Equatable {
     var smoothing = 0.5
     /// Fades the cursor out after it rests for a while.
     var hidesWhenIdle = false
+}
+
+/// The shortcut keys pressed while recording, shown as a label over the video.
+struct StudioKeystrokeStyle: Codable, Equatable {
+    enum Position: String, Codable, CaseIterable {
+        case bottom, top
+        var label: String { rawValue.capitalized }
+    }
+
+    enum Size: String, Codable, CaseIterable {
+        case small, medium, large
+        var label: String { rawValue.capitalized }
+        var factor: Double { switch self { case .small: 0.75; case .medium: 1; case .large: 1.35 } }
+    }
+
+    var visible = true
+    var position = Position.bottom
+    var size = Size.medium
+    /// White text on a dark label, else dark text on a light one.
+    var dark = true
+}
+
+/// The camera, drawn from `camera.mov` over the video.
+struct StudioCameraStyle: Codable, Equatable {
+    enum Shape: String, Codable, CaseIterable {
+        case circle, roundedSquare, rectangle
+        var label: String {
+            switch self {
+            case .circle: "Circle"
+            case .roundedSquare: "Square"
+            case .rectangle: "Rectangle"
+            }
+        }
+    }
+
+    enum Size: String, Codable, CaseIterable {
+        case small, medium, large
+        var label: String { rawValue.capitalized }
+        /// Height as a share of the video's shorter side.
+        var share: Double { switch self { case .small: 0.2; case .medium: 0.28; case .large: 0.38 } }
+    }
+
+    enum Corner: String, Codable, CaseIterable {
+        case bottomRight, bottomLeft, topRight, topLeft
+        var label: String {
+            switch self {
+            case .bottomRight: "Bottom Right"
+            case .bottomLeft: "Bottom Left"
+            case .topRight: "Top Right"
+            case .topLeft: "Top Left"
+            }
+        }
+    }
+
+    var visible = true
+    var shape = Shape.circle
+    var size = Size.medium
+    var corner = Corner.bottomRight
+    /// Flipped like a mirror, the way the camera bubble showed it while recording.
+    var mirrored = true
 }
 
 /// The canvas around the screen.
@@ -347,6 +409,7 @@ final class StudioSession {
         try StudioLibrary.save(log, to: StudioLibrary.events(project))
         var document = StudioProject(name: name, created: .now)
         document.addAutoZooms(events: log, duration: clock.duration)
+        document.camera = StudioCameraStyle.matchingBubble()
         try StudioLibrary.save(document, to: StudioLibrary.document(project))
         StudioLibrary.saveThumbnail(thumbnail, in: project)
     }
@@ -378,5 +441,19 @@ extension BackgroundStyle.Fill: Codable {
         case let .solid(index): try container.encode("solid \(index)")
         case .wallpaper: try container.encode("wallpaper")
         }
+    }
+}
+
+extension StudioCameraStyle {
+    /// The shape and size the camera bubble had while recording, so the video starts out looking the same.
+    static func matchingBubble(_ defaults: UserDefaults = .standard) -> StudioCameraStyle {
+        var style = StudioCameraStyle()
+        if defaults.string(forKey: "cameraShape") == CameraBubble.Shape.square.rawValue { style.shape = .roundedSquare }
+        switch defaults.string(forKey: "cameraSize") {
+        case CameraBubble.Size.small.rawValue: style.size = .small
+        case CameraBubble.Size.large.rawValue: style.size = .large
+        default: style.size = .medium
+        }
+        return style
     }
 }

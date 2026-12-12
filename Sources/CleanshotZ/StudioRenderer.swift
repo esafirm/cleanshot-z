@@ -46,10 +46,13 @@ final class StudioAssets: @unchecked Sendable {
     /// Drawn when the log has no cursor image.
     let arrow: StudioCursorSprite?
     let wallpaper: CGImage?
+    /// The camera from `camera.mov`, when it was on.
+    let camera: StudioCameraSource?
 
     private init(project: URL, asset: AVURLAsset, videoTrack: AVAssetTrack, audioTracks: [AVAssetTrack], videoSize: CGSize,
                  duration: Double, frameRate: Double, events: StudioEventLog, cursors: [String: StudioCursorSprite],
-                 arrow: StudioCursorSprite?, wallpaper: CGImage?) {
+                 arrow: StudioCursorSprite?, wallpaper: CGImage?, camera: StudioCameraSource?) {
+        self.camera = camera
         self.project = project
         self.asset = asset
         self.videoTrack = videoTrack
@@ -83,17 +86,19 @@ final class StudioAssets: @unchecked Sendable {
         let arrow = StudioCursorSprite.arrow
         let wallpaper = NSScreen.main.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
             .flatMap { NSImage(contentsOf: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+        let camera = await StudioCameraSource.load(StudioLibrary.camera(project), offset: events.cameraOffset ?? 0)
         return StudioAssets(project: project, asset: asset, videoTrack: video, audioTracks: audio, videoSize: size,
                             duration: duration.isFinite ? duration : 0, frameRate: Double(rate > 0 ? rate : 60),
-                            events: events, cursors: cursors, arrow: arrow, wallpaper: wallpaper)
+                            events: events, cursors: cursors, arrow: arrow, wallpaper: wallpaper, camera: camera)
     }
 
     /// Assets for tests and other callers that already have everything in memory.
     static func make(project: URL, asset: AVURLAsset, videoTrack: AVAssetTrack, audioTracks: [AVAssetTrack], videoSize: CGSize,
                      duration: Double, frameRate: Double, events: StudioEventLog, cursors: [String: StudioCursorSprite] = [:],
-                     arrow: StudioCursorSprite? = nil, wallpaper: CGImage? = nil) -> StudioAssets {
+                     arrow: StudioCursorSprite? = nil, wallpaper: CGImage? = nil, camera: StudioCameraSource? = nil) -> StudioAssets {
         StudioAssets(project: project, asset: asset, videoTrack: videoTrack, audioTracks: audioTracks, videoSize: videoSize,
-                     duration: duration, frameRate: frameRate, events: events, cursors: cursors, arrow: arrow, wallpaper: wallpaper)
+                     duration: duration, frameRate: frameRate, events: events, cursors: cursors, arrow: arrow, wallpaper: wallpaper,
+                     camera: camera)
     }
 }
 
@@ -108,7 +113,8 @@ final class StudioRenderState: @unchecked Sendable {
     let events: StudioEventLog
     let cursor: StudioCursorStyle
     let cursorPath: StudioCursorPath
-    let camera: StudioCamera
+    let viewport: StudioCamera
+    let overlays: StudioOverlays
     private let sprites: [String: StudioCursorSprite]
     private let arrow: StudioCursorSprite?
     private let backdrop: CIImage
@@ -120,7 +126,8 @@ final class StudioRenderState: @unchecked Sendable {
     private static let spritePixels = 256.0
 
     init(project: StudioProject, video: CGSize, duration: Double, events: StudioEventLog,
-         cursors: [String: StudioCursorSprite], arrow: StudioCursorSprite?, wallpaper: CGImage?, box: (Double, Double)) {
+         cursors: [String: StudioCursorSprite], arrow: StudioCursorSprite?, wallpaper: CGImage?, box: (Double, Double),
+         cameraSize: CGSize? = nil) {
         timeline = StudioTimeline(clips: project.clips, sourceDuration: duration)
         layout = StudioLayout(video: video, background: project.background, box: box)
         self.video = video
@@ -130,10 +137,11 @@ final class StudioRenderState: @unchecked Sendable {
         let path = StudioCursorPath(events: events, style: project.cursor)
         cursorPath = path
         let layout = layout, unit = pointScale * layout.screen.width / video.width
-        camera = StudioCamera(zooms: project.zooms, timeline: timeline, canvas: layout.renderSize) { zoom, source in
+        viewport = StudioCamera(zooms: project.zooms, timeline: timeline, canvas: layout.renderSize) { zoom, source in
             path.position(at: zoom.follows ? source : zoom.start)
                 .map { Self.canvasPoint(layout: layout, unit: unit, x: $0.x, y: $0.y) }
         }
+        overlays = StudioOverlays(project: project, events: events, canvas: layout.renderSize, cameraSize: cameraSize)
         sprites = cursors
         self.arrow = arrow
         let canvas = CGRect(origin: .zero, size: layout.renderSize)
@@ -154,20 +162,22 @@ final class StudioRenderState: @unchecked Sendable {
 
     convenience init(project: StudioProject, assets: StudioAssets, box: (Double, Double)) {
         self.init(project: project, video: assets.videoSize, duration: assets.duration, events: assets.events,
-                  cursors: assets.cursors, arrow: assets.arrow, wallpaper: assets.wallpaper, box: box)
+                  cursors: assets.cursors, arrow: assets.arrow, wallpaper: assets.wallpaper, box: box,
+                  cameraSize: assets.camera?.size)
     }
 
-    /// The finished frame at `outputTime`, given the recording's frame for that time.
-    func render(screen frame: CIImage, outputTime: Double) -> CIImage {
-        compose(frame, outputTime: outputTime)
+    /// The finished frame at `outputTime`, given the recording's frame and the camera's frame for that time.
+    func render(screen frame: CIImage, camera: CIImage? = nil, outputTime: Double) -> CIImage {
+        let image = compose(frame, outputTime: outputTime)
+        return overlays.draw(over: image, source: timeline.sourceTime(output: outputTime), events: events, camera: camera)
     }
 
     /// One frame: the screen and cursor seen through the zoom at `outputTime`, over the backdrop.
     private func compose(_ frame: CIImage, outputTime: Double) -> CIImage {
         let source = timeline.sourceTime(output: outputTime)
-        let (level, _) = camera.view(at: outputTime)
+        let (level, _) = viewport.view(at: outputTime)
         let zoomed = level > 1.0001
-        let zoom = zoomed ? camera.transform(at: outputTime) : .identity
+        let zoom = zoomed ? viewport.transform(at: outputTime) : .identity
         let canvas = CGRect(origin: .zero, size: layout.renderSize)
         let screenRect = layout.screen.applying(zoom)
         let scale = layout.screen.width / video.width
@@ -332,18 +342,28 @@ final class StudioCompositor: NSObject, AVVideoCompositing {
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
         guard let instruction = request.videoCompositionInstruction as? StudioInstruction,
-              let frame = request.sourceFrame(byTrackID: instruction.trackID),
+              let frame = request.sourceFrame(byTrackID: instruction.tracks.screen),
               let output = request.renderContext.newPixelBuffer() else {
             request.finish(with: NSError(domain: "Studio", code: 1, userInfo: [NSLocalizedDescriptionKey: "A frame couldn’t be drawn."]))
             return
         }
         let state = instruction.state
-        let image = state.render(screen: CIImage(cvPixelBuffer: frame), outputTime: request.compositionTime.seconds)
+        // The camera has gaps where it started late or ended early. Those frames go without it.
+        let camera = instruction.tracks.camera.flatMap { request.sourceFrame(byTrackID: $0) }.map { CIImage(cvPixelBuffer: $0) }
+        let image = state.render(screen: CIImage(cvPixelBuffer: frame), camera: camera, outputTime: request.compositionTime.seconds)
         Self.context.render(image, to: output, bounds: CGRect(origin: .zero, size: state.layout.renderSize), colorSpace: Self.colorSpace)
         request.finish(withComposedVideoFrame: output)
     }
 
     func cancelAllPendingVideoCompositionRequests() {}
+}
+
+/// The video tracks of a Studio composition.
+struct StudioTracks: Equatable {
+    var screen: CMPersistentTrackID
+    var camera: CMPersistentTrackID?
+
+    static let none = StudioTracks(screen: kCMPersistentTrackID_Invalid)
 }
 
 /// Carries the render state to the compositor.
@@ -353,14 +373,14 @@ final class StudioInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
     let containsTweening = true
     let requiredSourceTrackIDs: [NSValue]?
     let passthroughTrackID = kCMPersistentTrackID_Invalid
-    let trackID: CMPersistentTrackID
+    let tracks: StudioTracks
     let state: StudioRenderState
 
-    init(timeRange: CMTimeRange, trackID: CMPersistentTrackID, state: StudioRenderState) {
+    init(timeRange: CMTimeRange, tracks: StudioTracks, state: StudioRenderState) {
         self.timeRange = timeRange
-        self.trackID = trackID
+        self.tracks = tracks
         self.state = state
-        requiredSourceTrackIDs = [NSNumber(value: trackID)]
+        requiredSourceTrackIDs = ([tracks.screen] + [tracks.camera].compactMap { $0 }).map { NSNumber(value: $0) }
     }
 }
 
@@ -370,8 +390,8 @@ enum StudioComposition {
 
     static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: timescale) }
 
-    /// The kept clips one after another, with the screen and every audio track.
-    static func make(_ assets: StudioAssets, timeline: StudioTimeline) throws -> (AVMutableComposition, CMPersistentTrackID) {
+    /// The kept clips one after another, with the screen, every audio track and the camera in step.
+    static func make(_ assets: StudioAssets, timeline: StudioTimeline) throws -> (AVMutableComposition, StudioTracks) {
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw Compressor.Failure.noVideo
@@ -379,26 +399,34 @@ enum StudioComposition {
         let audio = assets.audioTracks.compactMap { track in
             composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid).map { ($0, track) }
         }
+        let camera = assets.camera.flatMap { source in
+            composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid).map { ($0, source) }
+        }
         var cursor = CMTime.zero
+        var cameraUsed = false
         for clip in timeline.clips {
             let range = CMTimeRange(start: time(clip.start), end: time(clip.end))
             try video.insertTimeRange(range, of: assets.videoTrack, at: cursor)
             for (target, source) in audio {
                 try? target.insertTimeRange(range, of: source, at: cursor)
             }
+            if let (target, source) = camera, let (part, startInClip) = source.range(for: clip) {
+                if (try? target.insertTimeRange(part, of: source.track, at: cursor + time(startInClip))) != nil { cameraUsed = true }
+            }
             cursor = cursor + range.duration
         }
-        return (composition, video.trackID)
+        if let (target, _) = camera, !cameraUsed { composition.removeTrack(target) }
+        return (composition, StudioTracks(screen: video.trackID, camera: cameraUsed ? camera?.0.trackID : nil))
     }
 
-    static func videoComposition(trackID: CMPersistentTrackID, duration: CMTime, state: StudioRenderState,
+    static func videoComposition(_ tracks: StudioTracks, duration: CMTime, state: StudioRenderState,
                                  fps: Double) -> AVMutableVideoComposition {
         let composition = AVMutableVideoComposition()
         composition.customVideoCompositorClass = StudioCompositor.self
         composition.renderSize = state.layout.renderSize
         composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, fps.rounded())))
         composition.instructions = [StudioInstruction(timeRange: CMTimeRange(start: .zero, duration: duration),
-                                                      trackID: trackID, state: state)]
+                                                      tracks: tracks, state: state)]
         return composition
     }
 }

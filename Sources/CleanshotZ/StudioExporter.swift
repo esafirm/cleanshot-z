@@ -15,10 +15,10 @@ enum StudioExporter {
                        progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let settings = project.export
         let state = StudioRenderState(project: project, assets: assets, box: settings.resolution.box)
-        let (composition, trackID) = try StudioComposition.make(assets, timeline: state.timeline)
+        let (composition, tracks) = try StudioComposition.make(assets, timeline: state.timeline)
         let fps = Double(settings.fps)
         let duration = composition.duration
-        let videoComposition = StudioComposition.videoComposition(trackID: trackID, duration: duration, state: state, fps: fps)
+        let videoComposition = StudioComposition.videoComposition(tracks, duration: duration, state: state, fps: fps)
         let size = state.layout.renderSize
 
         let audioTracks = composition.tracks(withMediaType: .audio).filter { !$0.segments.isEmpty }

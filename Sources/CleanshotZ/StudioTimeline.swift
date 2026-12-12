@@ -177,3 +177,19 @@ extension StudioTimeline {
         return result
     }
 }
+
+extension StudioEventLog {
+    /// How long a shortcut stays on screen, and how long it takes to fade in and out, in seconds.
+    static let keyDuration = 1.6
+    static let keyFadeIn = 0.08
+    static let keyFadeOut = 0.25
+
+    /// The shortcut showing at `time` and how visible it is. A newer shortcut takes over at once.
+    func keystroke(at time: Double) -> (label: String, opacity: Double)? {
+        guard let key = keys.last(where: { $0.t <= time }) else { return nil }
+        let elapsed = time - key.t
+        guard elapsed < Self.keyDuration else { return nil }
+        let opacity = min(1, elapsed / Self.keyFadeIn, (Self.keyDuration - elapsed) / Self.keyFadeOut)
+        return (key.label, max(0, opacity))
+    }
+}
