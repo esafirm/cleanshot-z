@@ -684,6 +684,17 @@ struct SettingsView: View {
                     .disabled(!app.showsCursor)
             }
             Section {
+                Picker("Show keystrokes", selection: $app.keystrokes) {
+                    ForEach(KeystrokeMode.allCases) { Text($0.title).tag($0) }
+                }
+                Toggle("Hide notifications", isOn: $app.hidesNotifications)
+            } header: {
+                Text("Screen")
+            } footer: {
+                Text("Keystrokes show at the bottom of the recorded area and need Accessibility access. Shortcuts only shows keys pressed with ⌘, ⌃ or ⌥. Password fields are never shown. Hide notifications leaves banners out of the video without turning on Do Not Disturb. Neither applies when you record a single window.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 LabeledContent("Default size reduction") {
                     Text(verbatim: "\(Int((app.compressionReduction * 100).rounded()))%")
                         .monospacedDigit()

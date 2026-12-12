@@ -144,7 +144,10 @@ enum ScreenCapture {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
-    static func configuration(for source: CaptureSource) async throws -> (SCContentFilter, SCStreamConfiguration) {
+    /// Notification banners are drawn by this app, so leaving it out keeps them out of a display capture.
+    static let notificationCenterBundleID = "com.apple.notificationcenterui"
+
+    static func configuration(for source: CaptureSource, hidingNotifications: Bool = false) async throws -> (SCContentFilter, SCStreamConfiguration) {
         let filter: SCContentFilter
         let config = SCStreamConfiguration()
         config.showsCursor = false
@@ -156,7 +159,10 @@ enum ScreenCapture {
             guard let display = content.displays.first(where: { $0.displayID == id }) else {
                 throw CaptureError.noDisplay
             }
-            let selfApps = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+            let selfApps = content.applications.filter {
+                $0.processID == ProcessInfo.processInfo.processIdentifier
+                    || (hidingNotifications && $0.bundleIdentifier == notificationCenterBundleID)
+            }
             let included = content.windows.filter { includedWindowIDs.contains($0.windowID) }
             filter = SCContentFilter(display: display, excludingApplications: selfApps, exceptingWindows: included)
             if let region { config.sourceRect = region }

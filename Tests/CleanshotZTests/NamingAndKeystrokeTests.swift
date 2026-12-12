@@ -38,3 +38,44 @@ final class FileNamePatternTests: XCTestCase {
         XCTAssertEqual(availableFile("Clip.mp4", in: folder).lastPathComponent, "Clip 2.mp4")
     }
 }
+
+final class KeystrokeTests: XCTestCase {
+    private func stroke(_ keyCode: Int, _ characters: String?, base: String? = nil,
+                        _ modifiers: NSEvent.ModifierFlags = [], mode: KeystrokeMode = .all) -> Keystroke? {
+        Keystroke(keyCode: keyCode, characters: characters, baseCharacters: base ?? characters,
+                  modifiers: modifiers, mode: mode)
+    }
+
+    func testShortcutsUseMenuSymbolOrderAndTheUnshiftedKey() {
+        XCTAssertEqual(stroke(kVK_ANSI_4, "$", base: "4", [.command, .shift])?.label, "⇧⌘4")
+        XCTAssertEqual(stroke(kVK_ANSI_A, "å", base: "a", [.option, .control])?.label, "⌃⌥A")
+        XCTAssertEqual(stroke(kVK_Tab, "\t", [.command])?.label, "⌘⇥")
+    }
+
+    func testTypingIsShownOnlyForAllKeys() {
+        XCTAssertEqual(stroke(kVK_ANSI_A, "A", base: "a", [.shift]), Keystroke(label: "A", isTyping: true))
+        XCTAssertNil(stroke(kVK_ANSI_A, "a", mode: .shortcuts))
+        XCTAssertEqual(stroke(kVK_ANSI_C, "c", base: "c", [.command], mode: .shortcuts)?.label, "⌘C")
+        XCTAssertNil(stroke(kVK_ANSI_C, "c", base: "c", [.command], mode: .off))
+    }
+
+    func testNamedKeysAndControlCharacters() {
+        XCTAssertEqual(stroke(kVK_Return, "\r"), Keystroke(label: "↩", isTyping: false))
+        XCTAssertEqual(stroke(kVK_Space, " "), Keystroke(label: " ", isTyping: true))
+        XCTAssertNil(stroke(kVK_ANSI_A, "\u{1}"))
+    }
+
+    @MainActor
+    func testTypedCharactersRunTogetherUntilAShortcut() {
+        let model = KeystrokeModel()
+        model.add(Keystroke(label: " ", isTyping: true))
+        XCTAssertEqual(model.text, "␣")
+        model.add(Keystroke(label: "h", isTyping: true))
+        model.add(Keystroke(label: "i", isTyping: true))
+        XCTAssertEqual(model.text, "␣hi")
+        model.add(Keystroke(label: "⌘S", isTyping: false))
+        XCTAssertEqual(model.text, "⌘S")
+        model.add(Keystroke(label: "a", isTyping: true))
+        XCTAssertEqual(model.text, "a")
+    }
+}

@@ -89,6 +89,10 @@ struct RecordingOptionsView: View {
             .pickerStyle(.inline)
             Divider()
             Toggle("Hide Desktop Icons", isOn: $app.hideDesktopIcons)
+            Toggle("Hide Notifications", isOn: $app.hidesNotifications)
+            Picker("Show Keystrokes", selection: $app.keystrokes) {
+                ForEach(KeystrokeMode.allCases) { Text($0.title).tag($0) }
+            }
             Divider()
             Button("Recording Settings…") { app.showSettings(page: .recording) }
         } label: {

@@ -103,6 +103,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var fileNamePattern: String {
         didSet { defaults.set(fileNamePattern, forKey: FileNamePattern.defaultsKey) }
     }
+    @Published var keystrokes: KeystrokeMode {
+        didSet { defaults.set(keystrokes.rawValue, forKey: "keystrokes") }
+    }
+    @Published var hidesNotifications: Bool {
+        didSet { defaults.set(hidesNotifications, forKey: "hidesNotifications") }
+    }
 
     private let defaults = UserDefaults.standard
     private let shortcuts = GlobalShortcuts()
@@ -116,6 +122,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var recordingControls: CapturePanel?
     private var recordingScreen: NSScreen?
     private var cameraBubble: CameraBubble?
+    private var keystrokeOverlay: KeystrokeOverlay?
     private var annotators: [AnnotateWindow] = []
     private var pins: [PinWindow] = []
     private var videoEditors: [VideoEditorWindow] = []
@@ -162,6 +169,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
         recordingCountdown = UserDefaults.standard.integer(forKey: "recordingCountdown")
         fileNamePattern = FileNamePattern.current
+        keystrokes = UserDefaults.standard.string(forKey: "keystrokes").flatMap(KeystrokeMode.init) ?? .off
+        hidesNotifications = UserDefaults.standard.object(forKey: "hidesNotifications") as? Bool ?? true
         camera = UserDefaults.standard.bool(forKey: "camera")
         selfTimer = UserDefaults.standard.integer(forKey: "selfTimer")
         hideDesktopIcons = UserDefaults.standard.bool(forKey: "hideDesktopIcons")
@@ -916,16 +925,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let folder = format == .gif ? FileManager.default.temporaryDirectory : outputFolder
         let url = availableFile(captureFilename("Recording", extension: "mp4"), in: folder)
         let options = RecordingOptions(systemAudio: systemAudio && format == .video, microphone: microphone && format == .video,
-                                       showsCursor: showsCursor, showsClicks: showsClicks)
+                                       showsCursor: showsCursor, showsClicks: showsClicks,
+                                       hidesNotifications: hidesNotifications)
         captureInProgress = true
         Task {
             var options = options
             if options.microphone, !(await deviceAllowed(.audio)) { options.microphone = false }
             if camera, await deviceAllowed(.video) { showCamera(in: recordingArea(source, screen: screen)) }
+            if keystrokes != .off, case .display = source { showKeystrokes(in: recordingArea(source, screen: screen)) }
             let proceed = await countdown(recordingCountdown, on: screen)
             captureInProgress = false
             guard proceed, recording == nil else {
                 closeCamera()
+                closeKeystrokes()
                 releaseDesktopCover()
                 return
             }
@@ -937,6 +949,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 guard let self else { return }
                 self.recording = nil
                 closeCamera()
+                closeKeystrokes()
                 releaseDesktopCover()
                 self.recordingDidChange()
                 switch result {
@@ -1058,6 +1071,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         ScreenCapture.includedWindowIDs.remove(cameraBubble.windowID)
         cameraBubble.close()
         self.cameraBubble = nil
+    }
+
+    private func showKeystrokes(in area: CGRect) {
+        closeKeystrokes()
+        if !KeystrokeOverlay.isAllowed {
+            // The prompt links to System Settings. Keys show from the next recording once it's allowed.
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            showToast(symbol: "keyboard", title: "Keystrokes need Accessibility", detail: "Allow \(appName), then they show from the next recording.")
+            return
+        }
+        let overlay = KeystrokeOverlay(mode: keystrokes, area: area)
+        overlay.show()
+        keystrokeOverlay = overlay
+        ScreenCapture.includedWindowIDs.insert(overlay.windowID)
+    }
+
+    private func closeKeystrokes() {
+        guard let keystrokeOverlay else { return }
+        ScreenCapture.includedWindowIDs.remove(keystrokeOverlay.windowID)
+        keystrokeOverlay.close()
+        self.keystrokeOverlay = nil
     }
 
     /// Asks for camera or microphone access the first time. If access was denied earlier, offers

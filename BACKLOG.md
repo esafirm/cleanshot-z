@@ -23,4 +23,6 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Size fields.** The capture bar and recording options show pixels, and typing a size gives the matching area on Retina and non-Retina screens.
 - **Animations.** Open and close of Quick Preview, the capture bar, history, pins, toasts, countdown, recording controls and options, scrolling capture and the camera bubble.
 - **Annotate.** Responsiveness and the background shadow on a 5K screenshot.
+- **Keystrokes.** The overlay shows in the video, both modes, typing runs together, the Accessibility prompt on first use, and nothing shows in password fields.
+- **Hide notifications.** A banner that arrives mid-recording is left out of the video. Check whether desktop widgets disappear from recordings too, since the same part of macOS may draw them.
 - **File names.** A custom pattern in Settings is used by screenshots saved from Quick Preview and Annotate, recordings and GIFs.

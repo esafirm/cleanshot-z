@@ -7,6 +7,8 @@ struct RecordingOptions {
     var microphone = false
     var showsCursor = true
     var showsClicks = false
+    /// Leaves notification banners out of display recordings.
+    var hidesNotifications = false
 }
 
 /// One continuous stretch of recording: a stream writing one file. Pausing ends a segment and
@@ -164,7 +166,7 @@ final class Recording {
         segment.onInterrupted = { [weak self] error in self?.interrupted(error) }
         current = segment
         do {
-            let (filter, config) = try await ScreenCapture.configuration(for: source)
+            let (filter, config) = try await ScreenCapture.configuration(for: source, hidingNotifications: options.hidesNotifications)
             config.showsCursor = options.showsCursor
             config.showMouseClicks = options.showsCursor && options.showsClicks
             config.capturesAudio = options.systemAudio
