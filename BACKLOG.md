@@ -4,7 +4,8 @@ Work that was found but not done yet. Remove an item when it lands.
 
 ## Decided
 
-- **Upload to Cloud is not planned for now.** There is no cloud backend. Quick Look takes the upload corner in Quick Preview, and the Upload row in Settings stays out.
+- **Upload to Cloud is not planned for now.** There is no cloud backend, and we won't run our own. Quick Look takes the upload corner in Quick Preview, and the Upload row in Settings stays out.
+- **Free upload hosts, if upload comes back.** Checked on 11 Dec 2026. Catbox (`catbox.moe`, no key, 200 MB, GIFs up to 20 MB, kept until 2 years without views) suits images and videos. Its terms ask for written approval for commercial use. Litterbox (same owner, 1 GB, up to 72 h) suits temporary links. freeimage.host takes images only, through a shared public key that could be revoked. 0x0.st (uploads off since April 2026), file.io (API retired), transfer.sh (down), Imgur (no new apps) and pixeldrain (key required) are out. These are small operators that change without notice, so ship a choice of host with a fallback.
 
 ## Open
 
