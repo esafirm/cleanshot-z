@@ -23,3 +23,4 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Size fields.** The capture bar and recording options show pixels, and typing a size gives the matching area on Retina and non-Retina screens.
 - **Animations.** Open and close of Quick Preview, the capture bar, history, pins, toasts, countdown, recording controls and options, scrolling capture and the camera bubble.
 - **Annotate.** Responsiveness and the background shadow on a 5K screenshot.
+- **File names.** A custom pattern in Settings is used by screenshots saved from Quick Preview and Annotate, recordings and GIFs.

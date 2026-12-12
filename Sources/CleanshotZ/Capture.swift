@@ -58,10 +58,56 @@ struct CaptureResult: Identifiable {
     }
 }
 
+/// A file name for a new capture, from the pattern in Settings → General. `name` is the capture type,
+/// such as Screenshot or Recording.
 func captureFilename(_ name: String, extension fileExtension: String) -> String {
-    let date = Date.now.formatted(.iso8601.year().month().day().dateSeparator(.dash)
-        .time(includingFractionalSeconds: true).timeSeparator(.omitted).timeZone(separator: .omitted))
-    return "\(name) \(date).\(fileExtension)"
+    "\(FileNamePattern.name(FileNamePattern.current, type: name, date: .now)).\(fileExtension)"
+}
+
+/// `filename` in `folder`, numbered like "Recording 2.mp4" when that name is taken.
+func availableFile(_ filename: String, in folder: URL) -> URL {
+    let first = folder.appendingPathComponent(filename)
+    let base = first.deletingPathExtension().lastPathComponent, ext = first.pathExtension
+    var url = first, number = 2
+    while FileManager.default.fileExists(atPath: url.path) {
+        url = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)")
+        number += 1
+    }
+    return url
+}
+
+/// How new captures are named. Tokens in braces are replaced with the capture's type and time.
+enum FileNamePattern {
+    static let defaultsKey = "fileNamePattern"
+    static let standard = "{type} {date} at {time}"
+    static let tokens: [(token: String, example: String)] = [
+        ("{type}", "Screenshot"), ("{date}", "2026-12-31"), ("{time}", "14.05.09"), ("{year}", "2026"),
+        ("{month}", "12"), ("{day}", "31"), ("{hour}", "14"), ("{minute}", "05"), ("{second}", "09"),
+    ]
+
+    static var current: String { UserDefaults.standard.string(forKey: defaultsKey) ?? standard }
+
+    /// The name without an extension. Characters that can't be in a file name are replaced, and an
+    /// empty result falls back to the standard pattern.
+    static func name(_ pattern: String, type: String, date: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        func padded(_ value: Int?) -> String { String(format: "%02d", value ?? 0) }
+        let year = String(parts.year ?? 0), month = padded(parts.month), day = padded(parts.day)
+        let hour = padded(parts.hour), minute = padded(parts.minute), second = padded(parts.second)
+        let values = [
+            "{type}": type, "{date}": "\(year)-\(month)-\(day)", "{time}": "\(hour).\(minute).\(second)",
+            "{year}": year, "{month}": month, "{day}": day, "{hour}": hour, "{minute}": minute, "{second}": second,
+        ]
+        var name = pattern
+        for (token, value) in values { name = name.replacingOccurrences(of: token, with: value) }
+        // "/" separates folders and Finder shows ":" as "/". A leading dot would hide the file.
+        name = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
+        name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).drop { $0 == "." }.prefix(200))
+        guard !name.isEmpty else { return pattern == standard ? type : self.name(standard, type: type, date: date, timeZone: timeZone) }
+        return name
+    }
 }
 
 extension NSScreen {

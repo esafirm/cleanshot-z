@@ -558,6 +558,7 @@ struct SettingsView: View {
                 Text("Screenshots saved from Quick Preview and all recordings go to this folder.")
                     .foregroundStyle(.secondary)
             }
+            FileNameSection(pattern: $app.fileNamePattern)
             Section {
                 AfterCaptureTable(app: app)
             } header: {
@@ -1427,6 +1428,47 @@ private struct AfterCaptureTable: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
+        }
+    }
+}
+
+/// The file name pattern, with a menu of tokens and the name the next screenshot would get.
+private struct FileNameSection: View {
+    @Binding var pattern: String
+
+    var body: some View {
+        Section {
+            LabeledContent("Pattern") {
+                HStack(spacing: 6) {
+                    TextField("Pattern", text: $pattern, prompt: Text(FileNamePattern.standard))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                    Menu {
+                        ForEach(FileNamePattern.tokens, id: \.token) { item in
+                            Button("\(item.token)    \(item.example)") { pattern += item.token }
+                        }
+                        Divider()
+                        Button("Reset to Default") { pattern = FileNamePattern.standard }
+                    } label: {
+                        Image(systemName: "curlybraces")
+                    }
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Insert a token")
+                }
+                .frame(maxWidth: 300)
+            }
+            LabeledContent("Example") {
+                Text(verbatim: "\(FileNamePattern.name(pattern, type: "Screenshot", date: .now)).png")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("File Name")
+        } footer: {
+            Text("Tokens in braces are filled in for each capture. A name that’s taken gets a number.")
+                .foregroundStyle(.secondary)
         }
     }
 }

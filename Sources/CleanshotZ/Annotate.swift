@@ -1128,8 +1128,7 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
             case .copied:
                 try export.copyToPasteboard()
             case .saved:
-                try export.data.write(to: folder.appendingPathComponent(export.filename),
-                              options: .withoutOverwriting)
+                try export.save(in: folder)
             case .closed:
                 break
             }

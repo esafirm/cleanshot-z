@@ -100,6 +100,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var recordingCountdown: Int {
         didSet { defaults.set(recordingCountdown, forKey: "recordingCountdown") }
     }
+    @Published var fileNamePattern: String {
+        didSet { defaults.set(fileNamePattern, forKey: FileNamePattern.defaultsKey) }
+    }
 
     private let defaults = UserDefaults.standard
     private let shortcuts = GlobalShortcuts()
@@ -158,6 +161,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         showsClicks = UserDefaults.standard.bool(forKey: "showsClicks")
         compressionReduction = UserDefaults.standard.object(forKey: "compressionReduction") as? Double ?? 0.5
         recordingCountdown = UserDefaults.standard.integer(forKey: "recordingCountdown")
+        fileNamePattern = FileNamePattern.current
         camera = UserDefaults.standard.bool(forKey: "camera")
         selfTimer = UserDefaults.standard.integer(forKey: "selfTimer")
         hideDesktopIcons = UserDefaults.standard.bool(forKey: "hideDesktopIcons")
@@ -354,7 +358,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             }
         default:
             if demo.hasPrefix("settings") {
-                settingsPage = demo.split(separator: "-", maxSplits: 1).dropFirst().first.flatMap { SettingsPage(rawValue: String($0)) } ?? .general
+                let name = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init)
+                settingsPage = SettingsPage.allCases.first { "\($0)" == name } ?? .general
                 showSettings()
             }
         }
@@ -909,7 +914,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private func startRecording(_ source: CaptureSource, screen: NSScreen?, format: RecordingFormat = .video) {
         // A GIF records to a temporary video first, then converts it when the recording stops.
         let folder = format == .gif ? FileManager.default.temporaryDirectory : outputFolder
-        let url = folder.appendingPathComponent(captureFilename("Recording", extension: "mp4"))
+        let url = availableFile(captureFilename("Recording", extension: "mp4"), in: folder)
         let options = RecordingOptions(systemAudio: systemAudio && format == .video, microphone: microphone && format == .video,
                                        showsCursor: showsCursor, showsClicks: showsClicks)
         captureInProgress = true
@@ -957,7 +962,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     private func makeGIF(from video: URL, on screen: NSScreen?) {
-        let destination = outputFolder.appendingPathComponent(captureFilename("Recording", extension: "gif"))
+        let destination = availableFile(captureFilename("Recording", extension: "gif"), in: outputFolder)
         showToast(symbol: "photo.stack", title: "Creating GIF…")
         let previous = gifConversion
         let conversion = Task {
