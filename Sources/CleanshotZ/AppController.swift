@@ -118,6 +118,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var recordingTimer: Timer?
     private var shortcutMonitor: Any?
     private var settingsWindow: NSWindow?
+    private var setupWindow: NSWindow?
     private var picker: CapturePanel?
     private var preview: CapturePanel?
     private var recordingControls: CapturePanel?
@@ -208,7 +209,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 self.refreshShortcuts()
             }
         }
-        if !systemConflicts.isEmpty {
+        // Once, and only for a new install: a Mac that already allows screen capture has used the app before.
+        if !defaults.bool(forKey: "setupGuideShown"), Bundle.main.bundleURL.pathExtension == "app",
+           !CGPreflightScreenCaptureAccess() {
+            // The guide covers the macOS shortcut conflict too, so the launch alert waits for the next start.
+            defaults.set(true, forKey: "setupGuideShown")
+            DispatchQueue.main.async { [weak self] in self?.showSetupGuide() }
+        } else if !systemConflicts.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.offerToTurnOffSystemShortcuts() }
         }
         #if DEBUG
@@ -222,7 +229,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     /// while macOS shows Mission Control or another Space.
     /// CLEANSHOTZ_DEMO: picker, selection, recording-options, scrolling-options, countdown, toast, recording,
     /// preview, preview-hover, preview-collapsed, preview-pull, preview-swipe, annotate, annotate-crop, annotate-background, history, pin, color-picker,
-    /// video-editor or settings[-<page>].
+    /// video-editor, setup or settings[-<page>].
     /// CLEANSHOTZ_DEMO_IMAGES: colon-separated PNG paths for the preview, annotate, history and pin states.
     /// CLEANSHOTZ_DEMO_VIDEO: video path for the video-editor state.
     /// CLEANSHOTZ_DEMO_OUT: PNG path that receives an off-screen render of each window.
@@ -352,6 +359,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 ColorPickerView(document: document, expanded: true)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor)))
             }
+        case "setup":
+            showSetupGuide()
         case "video-editor":
             guard let path = env["CLEANSHOTZ_DEMO_VIDEO"] else { break }
             Task { @MainActor in
@@ -1737,6 +1746,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func selectPreview(_ index: Int) {
         guard shownPreviews.contains(index) else { return }
         itemIndex = index
+    }
+
+    /// Permissions, the macOS shortcut conflict and Start at login. Opens by itself on first launch.
+    func showSetupGuide() {
+        if setupWindow == nil {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 640),
+                                  styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.title = "Set Up \(appName)"
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.isReleasedWhenClosed = false
+            let content = NSHostingView(rootView: SetupGuideView(app: self) { [weak window] in window?.close() })
+            content.sizingOptions = []
+            window.contentView = content
+            window.center()
+            setupWindow = window
+        }
+        NSApp.activate()
+        setupWindow?.makeKeyAndOrderFront(nil)
     }
 
     func showSettings(page: SettingsPage) {

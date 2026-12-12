@@ -17,7 +17,7 @@ Use macOS 15 or later and Xcode 16 or later. Build and launch the app from the r
 open ".build/Cleanshot Z.app"
 ```
 
-Click the viewfinder in the menu bar to start. The app starts at login by default. Turn this off under **Settings → General → Start at login**. On first capture, enable Cleanshot Z under **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if macOS asks.
+Click the viewfinder in the menu bar to start. On a new install, a setup guide walks through the permissions the app uses and the macOS screenshot shortcuts that share its keys. Open it again from **Settings → General → Show Setup Guide**. The app starts at login by default. Turn this off under **Settings → General → Start at login**. On first capture, enable Cleanshot Z under **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if macOS asks.
 
 ## Shortcuts
 

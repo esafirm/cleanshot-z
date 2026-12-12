@@ -25,5 +25,6 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Annotate.** Responsiveness and the background shadow on a 5K screenshot.
 - **Keystrokes.** The overlay shows in the video, both modes, typing runs together, the Accessibility prompt on first use, and nothing shows in password fields.
 - **Hide notifications.** A banner that arrives mid-recording is left out of the video. Check whether desktop widgets disappear from recordings too, since the same part of macOS may draw them.
+- **Setup guide.** Opens on a new install (a user account that hasn't allowed screen recording yet), each Allow button, the status refresh after allowing, and Turn Off for the macOS shortcuts.
 - **File names.** A custom pattern in Settings is used by screenshots saved from Quick Preview and Annotate, recordings and GIFs.
 - **Releases and updates.** Install the DMG on another Mac with Open Anyway. Then publish a newer version and check that Sparkle finds it, installs it, and keeps the screen recording permission. This needs the repository, or a separate releases repository, to be public.

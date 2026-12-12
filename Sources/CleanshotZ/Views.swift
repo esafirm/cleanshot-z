@@ -1354,7 +1354,7 @@ struct CompressionControl: View {
 }
 
 /// Registers the app as a login item. macOS owns the state, so the toggle reads it back instead of keeping its own.
-private struct StartAtLoginSection: View {
+struct StartAtLoginSection: View {
     @State private var status = SMAppService.mainApp.status
     @State private var error: String?
 
@@ -1444,7 +1444,7 @@ private struct AfterCaptureTable: View {
     }
 }
 
-/// The version and update checks, at the bottom of General.
+/// The version, update checks and the setup guide, at the bottom of General.
 private struct AboutSection: View {
     let app: AppController
     @ObservedObject var updates: Updates
@@ -1459,6 +1459,9 @@ private struct AboutSection: View {
             }
             if updates.isAvailable {
                 Toggle("Check for updates automatically", isOn: $updates.automaticallyChecks)
+            }
+            LabeledContent("Permissions and shortcuts") {
+                Button("Show Setup Guide…", action: app.showSetupGuide)
             }
         } header: {
             Text("About")
