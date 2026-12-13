@@ -1,5 +1,5 @@
-import Carbon
 import AppKit
+import Carbon
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -54,6 +54,7 @@ final class CaptureHistory: ObservableObject {
         if let project = entry.project { return StudioLibrary.screen(URL(fileURLWithPath: project)) }
         return entry.original.map { URL(fileURLWithPath: $0) } ?? folder.appendingPathComponent(entry.file)
     }
+
     private func thumbnailURL(for id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString)-thumb.png") }
 
     /// Copies a capture into the history folder, or links a recording that is on another drive.
@@ -441,7 +442,7 @@ final class HistoryOverlay {
     }
 
     private func key(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
         switch Int(event.keyCode) {
         case kVK_Escape: model.onClose?()
         case kVK_LeftArrow: model.move(by: -1)

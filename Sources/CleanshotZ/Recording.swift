@@ -132,7 +132,7 @@ private final class FirstFrameTap: NSObject, SCStreamOutput, @unchecked Sendable
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, lock.withLock({ first == nil }), sampleBuffer.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
-                as? [[SCStreamFrameInfo: Any]],
+              as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         lock.withLock { if first == nil { first = time } }
@@ -305,7 +305,7 @@ final class Recording {
         Task {
             await pendingStop?.value
             if options.studio { clock = await Self.clock(for: segments, firstFrames: firstFrames) }
-            do { finish(.success(try await Self.join(segments, into: url))) } catch { finish(.failure(error)) }
+            do { try await finish(.success(Self.join(segments, into: url))) } catch { finish(.failure(error)) }
         }
     }
 
@@ -313,7 +313,7 @@ final class Recording {
     private static func clock(for segments: [URL], firstFrames: [URL: Double]) async -> StudioClock {
         var result: [StudioClock.Segment] = []
         for url in segments where ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0 {
-            let duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            let duration = await (try? AVURLAsset(url: url).load(.duration).seconds) ?? 0
             result.append(.init(hostStart: firstFrames[url] ?? .nan, duration: duration.isFinite ? duration : 0))
         }
         return StudioClock(segments: result)
@@ -360,7 +360,8 @@ final class Recording {
                 for (index, track) in try await asset.loadTracks(withMediaType: type).enumerated() {
                     let key = "\(type.rawValue) \(index)"
                     guard let target = tracks[key] ?? composition.addMutableTrack(
-                        withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+                        withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid
+                    ) else { continue }
                     if tracks[key] == nil, type == .video {
                         target.preferredTransform = try await track.load(.preferredTransform)
                     }
@@ -369,7 +370,7 @@ final class Recording {
                     try target.insertTimeRange(range, of: track, at: cursor + range.start)
                 }
             }
-            cursor = cursor + duration
+            cursor = CMTimeAdd(cursor, duration)
         }
         guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
             throw CaptureError.emptyRecording

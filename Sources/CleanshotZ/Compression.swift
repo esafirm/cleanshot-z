@@ -103,7 +103,7 @@ enum Compressor {
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let audioTracks = options.includeAudio ? try await asset.loadTracks(withMediaType: .audio) : []
         let (naturalSize, transform, frameRate) = try await videoTrack.load(.naturalSize, .preferredTransform, .nominalFrameRate)
-        let fullDuration = max(0.1, try await asset.load(.duration).seconds)
+        let fullDuration = try await max(0.1, asset.load(.duration).seconds)
         let fileSize = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard fileSize > 0 else { throw Failure.unreadable }
 

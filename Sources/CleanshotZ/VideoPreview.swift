@@ -1,6 +1,6 @@
 import AppKit
-import AVKit
 import AVFoundation
+import AVKit
 
 struct VideoPreview {
     let url: URL
@@ -9,13 +9,13 @@ struct VideoPreview {
     let isPlayable: Bool
     let fileSize: Int?
     /// The Studio project the video belongs to, for a Studio recording.
-    var project: URL? = nil
+    var project: URL?
 
     @MainActor
     static func load(_ url: URL) async -> Self {
         let asset = AVURLAsset(url: url)
         let duration = try? await asset.load(.duration).seconds
-        let playable = (try? await asset.load(.isPlayable)) == true
+        let playable = await (try? asset.load(.isPlayable)) == true
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 640, height: 400)
@@ -44,7 +44,7 @@ final class RecordingPlayer: NSObject, NSWindowDelegate {
         player?.pause()
         startup?.cancel()
 
-        let window = self.window ?? NSWindow(
+        let window = window ?? NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 768, height: 460),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered, defer: false

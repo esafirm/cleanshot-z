@@ -133,7 +133,7 @@ struct Shortcut: Codable, Equatable {
         return UnicodeScalar(special).map(String.init) ?? ""
     }
 
-    func matches(_ other: Shortcut) -> Bool {
+    func matches(_ other: Self) -> Bool {
         key == other.key && modifiers == other.modifiers
     }
 
@@ -192,6 +192,8 @@ final class GlobalShortcuts {
                     event, OSType(kEventParamDirectObject), OSType(typeEventHotKeyID),
                     nil, MemoryLayout<EventHotKeyID>.size, nil, &id
                 )
+                // A C callback can't capture Self, so the type is named.
+                // swiftlint:disable:next prefer_self_in_static_references
                 guard status == noErr, id.signature == GlobalShortcuts.signature,
                       Action.globalActions.indices.contains(Int(id.id)) else {
                     return OSStatus(eventNotHandledErr)

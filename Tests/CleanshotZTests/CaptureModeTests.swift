@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class CaptureModeTests: XCTestCase {
     /// A tall page of random colored bands, so every row is distinct and none is a single color.
@@ -29,24 +29,24 @@ final class CaptureModeTests: XCTestCase {
                                               bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return Data(bytes: try XCTUnwrap(context.data), count: image.width * 4 * image.height)
+        return try Data(bytes: XCTUnwrap(context.data), count: image.width * 4 * image.height)
     }
 
     func testStitcherJoinsScrolledFramesIntoThePage() throws {
         let page = try page()
-        let stitcher = try XCTUnwrap(ScrollStitcher(first: try viewport(page, offset: 0)))
-        XCTAssertFalse(stitcher.add(try viewport(page, offset: 0)), "an unchanged frame adds nothing")
-        XCTAssertTrue(stitcher.add(try viewport(page, offset: 120)))
-        XCTAssertTrue(stitcher.add(try viewport(page, offset: 350)))
+        let stitcher = try XCTUnwrap(try ScrollStitcher(first: viewport(page, offset: 0)))
+        XCTAssertFalse(try stitcher.add(viewport(page, offset: 0)), "an unchanged frame adds nothing")
+        XCTAssertTrue(try stitcher.add(viewport(page, offset: 120)))
+        XCTAssertTrue(try stitcher.add(viewport(page, offset: 350)))
         XCTAssertEqual(stitcher.totalHeight, 650)
         let result = try XCTUnwrap(stitcher.makeImage())
-        XCTAssertEqual(try rows(result), try rows(try viewport(page, offset: 0, height: 650)))
+        XCTAssertEqual(try rows(result), try rows(viewport(page, offset: 0, height: 650)))
     }
 
     func testStitcherIgnoresFramesWithoutOverlap() throws {
         let page = try page()
-        let stitcher = try XCTUnwrap(ScrollStitcher(first: try viewport(page, offset: 0)))
-        XCTAssertFalse(stitcher.add(try viewport(page, offset: 600)))
+        let stitcher = try XCTUnwrap(try ScrollStitcher(first: viewport(page, offset: 0)))
+        XCTAssertFalse(try stitcher.add(viewport(page, offset: 600)))
         XCTAssertEqual(stitcher.totalHeight, 300)
     }
 

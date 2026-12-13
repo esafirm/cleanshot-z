@@ -14,7 +14,7 @@ struct StudioCursorSprite {
     /// The system arrow, for recordings whose log has no cursor image. Drawn into a bitmap at 4× because a
     /// cursor image may have no bitmap of its own to hand out.
     @MainActor
-    static var arrow: StudioCursorSprite? {
+    static var arrow: Self? {
         let cursor = NSCursor.arrow
         let size = cursor.image.size
         guard size.width > 0, size.height > 0,
@@ -26,7 +26,7 @@ struct StudioCursorSprite {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         cursor.image.draw(in: CGRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
-        return rep.cgImage.map { StudioCursorSprite(image: CIImage(cgImage: $0), size: size, hotspot: cursor.hotSpot) }
+        return rep.cgImage.map { Self(image: CIImage(cgImage: $0), size: size, hotspot: cursor.hotSpot) }
     }
 }
 
@@ -90,15 +90,6 @@ final class StudioAssets: @unchecked Sendable {
         return StudioAssets(project: project, asset: asset, videoTrack: video, audioTracks: audio, videoSize: size,
                             duration: duration.isFinite ? duration : 0, frameRate: Double(rate > 0 ? rate : 60),
                             events: events, cursors: cursors, arrow: arrow, wallpaper: wallpaper, camera: camera)
-    }
-
-    /// Assets for tests and other callers that already have everything in memory.
-    static func make(project: URL, asset: AVURLAsset, videoTrack: AVAssetTrack, audioTracks: [AVAssetTrack], videoSize: CGSize,
-                     duration: Double, frameRate: Double, events: StudioEventLog, cursors: [String: StudioCursorSprite] = [:],
-                     arrow: StudioCursorSprite? = nil, wallpaper: CGImage? = nil, camera: StudioCameraSource? = nil) -> StudioAssets {
-        StudioAssets(project: project, asset: asset, videoTrack: videoTrack, audioTracks: audioTracks, videoSize: videoSize,
-                     duration: duration, frameRate: frameRate, events: events, cursors: cursors, arrow: arrow, wallpaper: wallpaper,
-                     camera: camera)
     }
 }
 
@@ -420,7 +411,7 @@ struct StudioTracks: Equatable {
     var screen: CMPersistentTrackID
     var camera: CMPersistentTrackID?
 
-    static let none = StudioTracks(screen: kCMPersistentTrackID_Invalid)
+    static let empty = Self(screen: kCMPersistentTrackID_Invalid)
 }
 
 /// Carries the render state to the compositor.
@@ -470,7 +461,7 @@ enum StudioComposition {
             if let (target, source) = camera, let (part, startInClip) = source.range(for: clip) {
                 if (try? target.insertTimeRange(part, of: source.track, at: cursor + time(startInClip))) != nil { cameraUsed = true }
             }
-            cursor = cursor + range.duration
+            cursor = CMTimeAdd(cursor, range.duration)
         }
         if let (target, _) = camera, !cameraUsed { composition.removeTrack(target) }
         return (composition, StudioTracks(screen: video.trackID, camera: cameraUsed ? camera?.0.trackID : nil))

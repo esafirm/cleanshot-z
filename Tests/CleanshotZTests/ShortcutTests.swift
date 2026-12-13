@@ -1,6 +1,6 @@
 import Carbon
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class ShortcutTests: XCTestCase {
     func testMissingSystemEntriesCountAsEnabledDefaults() {
@@ -21,18 +21,18 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(SystemScreenshotShortcuts.conflicts(with: [.area: optionCommand4], in: entries), [.area])
     }
 
-    func testLinksMapToGlobalActions() {
-        XCTAssertEqual(Action(url: URL(string: "cleanshotz://capture-area")!), .area)
-        XCTAssertEqual(Action(url: URL(string: "CleanshotZ://Record-Screen")!), .record)
-        XCTAssertEqual(Action(url: URL(string: "cleanshotz://all-in-one?x=1")!), .picker)
+    func testLinksMapToGlobalActions() throws {
+        XCTAssertEqual(try Action(url: XCTUnwrap(URL(string: "cleanshotz://capture-area"))), .area)
+        XCTAssertEqual(try Action(url: XCTUnwrap(URL(string: "CleanshotZ://Record-Screen"))), .record)
+        XCTAssertEqual(try Action(url: XCTUnwrap(URL(string: "cleanshotz://all-in-one?x=1"))), .picker)
         for action in Action.globalActions {
             XCTAssertEqual(action.urlName.flatMap { Action(url: URL(string: "cleanshotz://\($0)")!) }, action)
         }
     }
 
-    func testLinksRejectOtherSchemesAndPreviewActions() {
-        XCTAssertNil(Action(url: URL(string: "cleanshot://capture-area")!))
-        XCTAssertNil(Action(url: URL(string: "cleanshotz://copy")!))
-        XCTAssertNil(Action(url: URL(string: "cleanshotz://nope")!))
+    func testLinksRejectOtherSchemesAndPreviewActions() throws {
+        XCTAssertNil(try Action(url: XCTUnwrap(URL(string: "cleanshot://capture-area"))))
+        XCTAssertNil(try Action(url: XCTUnwrap(URL(string: "cleanshotz://copy"))))
+        XCTAssertNil(try Action(url: XCTUnwrap(URL(string: "cleanshotz://nope"))))
     }
 }

@@ -53,7 +53,7 @@ struct BackgroundPanel: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             content()
@@ -82,10 +82,10 @@ struct BackgroundFillGrid: View {
     @ViewBuilder
     private func swatchFill(_ fill: BackgroundStyle.Fill) -> some View {
         switch fill {
-        case .gradient(let index):
+        case let .gradient(index):
             let pair = BackgroundStyle.gradients[index]
             LinearGradient(colors: [Color(nsColor: pair.0), Color(nsColor: pair.1)], startPoint: .topLeading, endPoint: .bottomTrailing)
-        case .solid(let index):
+        case let .solid(index):
             Color(nsColor: BackgroundStyle.solids[index])
         case .wallpaper:
             ZStack {
@@ -147,16 +147,16 @@ struct HSBA: Equatable {
         return String(format: "%02X%02X%02X", r, g, b)
     }
 
-    static func fromHex(_ text: String, alpha: Double) -> HSBA? {
+    static func fromHex(_ text: String, alpha: Double) -> Self? {
         let digits = text.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).uppercased()
         guard digits.count == 6, let value = Int(digits, radix: 16) else { return nil }
         let color = NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
                             blue: CGFloat(value & 0xFF) / 255, alpha: alpha)
-        return HSBA(color)
+        return Self(color)
     }
 
-    static func fromRGB(_ r: Int, _ g: Int, _ b: Int, alpha: Double) -> HSBA {
-        HSBA(NSColor(srgbRed: CGFloat(min(max(r, 0), 255)) / 255, green: CGFloat(min(max(g, 0), 255)) / 255,
+    static func fromRGB(_ r: Int, _ g: Int, _ b: Int, alpha: Double) -> Self {
+        Self(NSColor(srgbRed: CGFloat(min(max(r, 0), 255)) / 255, green: CGFloat(min(max(g, 0), 255)) / 255,
                      blue: CGFloat(min(max(b, 0), 255)) / 255, alpha: alpha))
     }
 }

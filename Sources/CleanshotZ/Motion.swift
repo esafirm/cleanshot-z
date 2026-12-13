@@ -17,21 +17,22 @@ enum Motion {
 /// Bumped on every fade so a fade-out that finishes after the window was shown again leaves it alone.
 @MainActor private var fadeTokens: [ObjectIdentifier: Int] = [:]
 
+@MainActor
 extension NSWindow {
-    @MainActor private func nextFadeToken() -> Int {
+    private func nextFadeToken() -> Int {
         let token = (fadeTokens[ObjectIdentifier(self)] ?? 0) + 1
         fadeTokens[ObjectIdentifier(self)] = token
         return token
     }
 
     /// Stops a running fade so the window stays up at full alpha.
-    @MainActor func cancelFade() {
+    func cancelFade() {
         _ = nextFadeToken()
         alphaValue = 1
     }
 
     /// Orders the window in at zero alpha and fades it up, optionally sliding it from `start` to its frame.
-    @MainActor func fadeIn(to alpha: CGFloat = 1, from start: CGRect? = nil, makeKey: Bool = false) {
+    func fadeIn(to alpha: CGFloat = 1, from start: CGRect? = nil, makeKey: Bool = false) {
         _ = nextFadeToken()
         let target = frame
         if let start { setFrame(start, display: false) }
@@ -47,7 +48,7 @@ extension NSWindow {
     }
 
     /// Moves or resizes the window on the shared timing.
-    @MainActor func animateFrame(to target: CGRect) {
+    func animateFrame(to target: CGRect) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.resize
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -56,7 +57,7 @@ extension NSWindow {
     }
 
     /// Fades the window out, optionally sliding it to `end`, then orders it out and runs `completion`.
-    @MainActor func fadeOut(to end: CGRect? = nil, completion: (() -> Void)? = nil) {
+    func fadeOut(to end: CGRect? = nil, completion: (() -> Void)? = nil) {
         guard isVisible else {
             completion?()
             return

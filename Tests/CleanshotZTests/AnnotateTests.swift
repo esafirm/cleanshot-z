@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 @MainActor
 final class AnnotateTests: XCTestCase {
@@ -14,7 +14,7 @@ final class AnnotateTests: XCTestCase {
     }
 
     func testRenderKeepsSizeAndDrawsAnnotations() throws {
-        let document = AnnotationDocument(image: try blankImage())
+        let document = try AnnotationDocument(image: blankImage())
         let plain = try XCTUnwrap(document.render())
         document.add(Annotation(shape: .rectangle(CGRect(x: 20, y: 20, width: 60, height: 40), filled: true),
                                 color: AnnotationDocument.palette[0], width: 4))
@@ -25,7 +25,7 @@ final class AnnotateTests: XCTestCase {
     }
 
     func testUndoAndRedoRestoreAnnotations() throws {
-        let document = AnnotationDocument(image: try blankImage())
+        let document = try AnnotationDocument(image: blankImage())
         document.add(Annotation(shape: .line(.zero, CGPoint(x: 50, y: 50)), color: .red, width: 4))
         document.add(Annotation(shape: .counter(document.nextCounter, CGPoint(x: 10, y: 10)), color: .red, width: 4))
         XCTAssertEqual(document.nextCounter, 2)
@@ -58,10 +58,10 @@ final class AnnotateTests: XCTestCase {
 @MainActor
 final class CropTests: XCTestCase {
     func testCropExportsOnlyTheCroppedAreaAndCanBeUndone() throws {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let document = AnnotationDocument(image: try XCTUnwrap(context.makeImage()))
+        let context = try XCTUnwrap(try CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let document = try AnnotationDocument(image: XCTUnwrap(context.makeImage()))
         document.tool = .crop
         XCTAssertEqual(document.cropDraft, document.fullRect)
         document.cropDraft = CGRect(x: 10.4, y: 20, width: 50, height: 30)
@@ -74,17 +74,16 @@ final class CropTests: XCTestCase {
     }
 
     func testCancelKeepsThePreviousCrop() throws {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let document = AnnotationDocument(image: try XCTUnwrap(context.makeImage()))
+        let context = try XCTUnwrap(try CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let document = try AnnotationDocument(image: XCTUnwrap(context.makeImage()))
         document.tool = .crop
         document.cropDraft = CGRect(x: 0, y: 0, width: 20, height: 20)
         document.cancelCrop()
         XCTAssertNil(document.crop)
         XCTAssertNil(document.cropDraft)
     }
-
 }
 
 @MainActor
@@ -93,7 +92,7 @@ final class BackgroundTests: XCTestCase {
 
     func testPreviewDownscalesOnlyLargeImages() throws {
         let small = try AnnotateTests().blankImage(width: 200, height: 100)
-        XCTAssertTrue(AnnotationDocument.downscaled(small, maxPixels: 300) === small)
+        XCTAssertIdentical(AnnotationDocument.downscaled(small, maxPixels: 300), small)
         let large = try AnnotateTests().blankImage(width: 6000, height: 3000)
         let preview = AnnotationDocument.downscaled(large, maxPixels: 3000)
         XCTAssertEqual(preview.width, 3000)
@@ -101,7 +100,7 @@ final class BackgroundTests: XCTestCase {
     }
 
     func testBackgroundPadsAndAppliesAspect() throws {
-        let document = AnnotationDocument(image: try blankImage())
+        let document = try AnnotationDocument(image: blankImage())
         var style = BackgroundStyle()
         style.padding = 0.1
         document.background = style
@@ -114,7 +113,7 @@ final class BackgroundTests: XCTestCase {
     }
 
     func testEffectsChangeTheRender() throws {
-        let document = AnnotationDocument(image: try blankImage())
+        let document = try AnnotationDocument(image: blankImage())
         let plain = try XCTUnwrap(document.render())
         document.add(Annotation(shape: .spotlight(CGRect(x: 20, y: 20, width: 60, height: 40)), color: .red, width: 4))
         XCTAssertFalse(document.annotations[0].isEffect)

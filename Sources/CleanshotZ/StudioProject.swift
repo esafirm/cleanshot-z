@@ -1,5 +1,4 @@
 import AppKit
-import AVKit
 
 /// The edits of a Studio recording, saved as `project.json`. The files of the recording are never changed,
 /// so every edit can be undone or changed again later.
@@ -32,7 +31,7 @@ struct StudioZoom: Codable, Equatable, Identifiable {
     var start: Double
     var end: Double
     /// How far it zooms in, 1.25 to 4.
-    var scale = StudioZoom.defaultScale
+    var scale = Self.defaultScale
     /// Follows the cursor while zoomed, else stays where the cursor was when the zoom started.
     var follows = true
     /// Added from clicks and typing rather than by hand. Regenerating replaces only these.
@@ -78,6 +77,8 @@ struct StudioColor: Codable, Equatable {
 /// The cursor drawn from the event log.
 struct StudioCursorStyle: Codable, Equatable {
     enum ClickStyle: String, Codable, CaseIterable {
+        // Saved projects store "none", so the case keeps its name.
+        // swiftlint:disable:next discouraged_none_name
         case none, ring, filled
     }
 
@@ -302,7 +303,7 @@ enum StudioLibrary {
         try? png.write(to: Self.thumbnail(project))
     }
 
-    static func save<T: Encodable>(_ value: T, to url: URL) throws {
+    static func save(_ value: some Encodable, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601

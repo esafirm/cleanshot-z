@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 @MainActor
 final class HistoryTests: XCTestCase {
@@ -36,8 +36,8 @@ final class HistoryTests: XCTestCase {
 
     func testRemoveAndPrune() throws {
         let history = CaptureHistory(folder: folder)
-        history.add(.screenshot(try capture()))
-        history.add(.screenshot(try capture()))
+        try history.add(.screenshot(capture()))
+        try history.add(.screenshot(capture()))
         XCTAssertEqual(history.entries.count, 2)
         let first = history.entries[0]
         history.remove(first)
@@ -52,8 +52,8 @@ final class HistoryTests: XCTestCase {
 
     func testModelFiltersAndMoves() throws {
         let history = CaptureHistory(folder: folder)
-        history.add(.screenshot(try capture()))
-        history.add(.screenshot(try capture()))
+        try history.add(.screenshot(capture()))
+        try history.add(.screenshot(capture()))
         let model = HistoryModel(history: history)
         XCTAssertEqual(model.selection, history.entries[0].id)
         model.move(by: 1)

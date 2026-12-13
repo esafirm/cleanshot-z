@@ -1,7 +1,7 @@
 import AVFoundation
+@testable import CleanshotZ
 import ImageIO
 import XCTest
-@testable import CleanshotZ
 
 final class CompressionTests: XCTestCase {
     /// Noise doesn't compress well, so it gives a large PNG to shrink.
@@ -192,7 +192,7 @@ final class CompressionTests: XCTestCase {
         for frame in 0..<30 {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
             var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer)
+            try CVPixelBufferPoolCreatePixelBuffer(nil, XCTUnwrap(adaptor.pixelBufferPool), &buffer)
             let pixels = try XCTUnwrap(buffer)
             CVPixelBufferLockBaseAddress(pixels, [])
             let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)

@@ -10,6 +10,7 @@ Work that was found but not done yet. Remove an item when it lands.
 ## Open
 
 - **Selection overlay panel.** `Selection.show` still sets up its full-screen panels by hand instead of `CapturePanel.overlay`. It is the one panel that keeps `hidesOnDeactivate` on, and changing that needs a live test of the capture flow.
+- **Split AppController.** `AppController.swift` holds most of the app in one type of about 2,000 lines, over the SwiftLint size limits, which it turns off at the top of the file. Move areas like Quick Preview, recording, history and the demo states into extensions in their own files. Members shared between them need `private` loosened, so do it one area at a time and run `./lint.sh --analyze` after each.
 
 ## Not verified on a live screen
 
@@ -19,7 +20,7 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Recording.** Pause and the joining of segments, camera bubble, scrolling capture, in-app OCR, hiding desktop icons.
 - **Quick Preview.** Quick Look, Open With and Open in Mail, auto-close, the eyedropper.
 - **Quick Preview stack gestures.** Tested only with scroll events handed straight to the panel, so a real trackpad swipe reaching the panel is unchecked. With a few captures stacked: slide down to fold into the tab and slide up or click to bring it back, swipe a card toward the screen edge to close it, then swipe again without moving the pointer to close the card that slid under it. Check that the 60pt fold and 80pt close distances feel right, and the slide, fold and close animations.
-- **Pinned screenshots.** Drag, zoom and the right-click menu.
+- **Pinned screenshots.** Drag, pinch to zoom, Command-scroll to zoom with a mouse, sliding to change the opacity, and the right-click menu.
 - **History.** Restoring videos, including a recording saved to another drive, which is linked instead of copied. Also the after-capture actions.
 - **Studio recording.** Cursor, clicks and keys line up with the video in `events.json`, also after a pause and a restart. The camera bubble stays out of `screen.mp4` and `camera.mov` starts at the logged offset. Window recordings follow the window when it moves. Restoring a Studio entry from History opens the Studio editor.
 - **Studio editor and export.** A new Studio recording renders before Quick Access shows, with the cursor where it really was and a click ring on each click. The preview updates as settings change, playback stops at the trim end, and undo covers trim and settings. HEVC plays in QuickTime, and Cancel removes the partial file. Window recordings get the cursor in the right place.

@@ -1,5 +1,5 @@
-import Carbon
 import AppKit
+import Carbon
 import ScreenCaptureKit
 
 enum SelectionMode { case area, window }
@@ -94,6 +94,7 @@ final class Selection {
     var windows: [SCWindow] = [] {
         didSet { views.forEach { $0.needsDisplay = true } }
     }
+
     var loadingWindows = true
     var onFinish: ((SelectionResult?) -> Void)?
 
@@ -141,7 +142,7 @@ final class Selection {
         guard let confirmed, let area = confirmed.area,
               let view = views.first(where: { $0.screen == confirmed.screen }) else { return }
         let width = min(max(size.width, 20), view.bounds.width), height = min(max(size.height, 20), view.bounds.height)
-        let rect = Selection.fixedRect(CGSize(width: width, height: height), at: CGPoint(x: area.midX, y: area.midY), in: view.bounds)
+        let rect = Self.fixedRect(CGSize(width: width, height: height), at: CGPoint(x: area.midX, y: area.midY), in: view.bounds)
         view.proposeArea(rect)
     }
 
@@ -202,12 +203,12 @@ final class Selection {
             withdraw()
             if let activeDrag = views.first(where: { $0.isDragging }) {
                 activeDrag.beginMoving()
-            } else if options.purpose != .ocr && options.purpose != .scrolling {
+            } else if options.purpose != .ocr, options.purpose != .scrolling {
                 setMode(mode == .area ? .window : .area)
             }
         case kVK_LeftArrow, kVK_RightArrow, kVK_DownArrow, kVK_UpArrow:
             let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
-            let delta: CGVector = switch Int(event.keyCode) {
+            let delta = switch Int(event.keyCode) {
             case kVK_LeftArrow: CGVector(dx: -step, dy: 0)
             case kVK_RightArrow: CGVector(dx: step, dy: 0)
             case kVK_DownArrow: CGVector(dx: 0, dy: -step)
@@ -303,6 +304,7 @@ final class SelectionView: NSView {
     var snapshot: CGImage? {
         didSet { needsDisplay = true }
     }
+
     private var start: CGPoint?
     private var dragRect: CGRect = .zero
     private var initialMove: (point: CGPoint, rect: CGRect)?
@@ -335,6 +337,7 @@ final class SelectionView: NSView {
             window?.invalidateCursorRects(for: self)
         }
     }
+
     private var adjust: (edges: RectEdges, start: CGPoint, rect: CGRect)?
 
     func proposeArea(_ rect: CGRect) {
@@ -730,9 +733,9 @@ struct RectEdges: OptionSet {
     static let all: Self = [.minX, .maxX, .minY, .maxY]
 
     /// The edges within `grab` of `point`, `.all` further inside the rectangle, or nil outside it.
-    static func hit(_ point: CGPoint, in rect: CGRect, grab: CGFloat) -> RectEdges? {
+    static func hit(_ point: CGPoint, in rect: CGRect, grab: CGFloat) -> Self? {
         guard rect.insetBy(dx: -grab, dy: -grab).contains(point) else { return nil }
-        var edges: RectEdges = []
+        var edges: Self = []
         if abs(point.x - rect.minX) <= grab { edges.insert(.minX) }
         if abs(point.x - rect.maxX) <= grab { edges.insert(.maxX) }
         if abs(point.y - rect.minY) <= grab { edges.insert(.minY) }

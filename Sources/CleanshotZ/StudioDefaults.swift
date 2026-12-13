@@ -17,9 +17,9 @@ struct StudioDefaults: Codable, Equatable {
     static let key = "studioDefaults"
 
     /// The saved defaults. Settings added since they were saved take their standard values.
-    static func load(_ store: UserDefaults = .standard) -> StudioDefaults {
-        guard let data = store.data(forKey: key) else { return StudioDefaults() }
-        return (try? StudioLibrary.decode(data, filling: StudioDefaults())) ?? StudioDefaults()
+    static func load(_ store: UserDefaults = .standard) -> Self {
+        guard let data = store.data(forKey: key) else { return Self() }
+        return (try? StudioLibrary.decode(data, filling: Self())) ?? Self()
     }
 
     func save(_ store: UserDefaults = .standard) {

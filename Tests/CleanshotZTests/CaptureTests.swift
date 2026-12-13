@@ -1,7 +1,7 @@
 import AppKit
 import Carbon
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class CaptureTests: XCTestCase {
     func testCaptureProducesFullResolutionPNG() throws {
@@ -30,13 +30,13 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(Action.globalActions.contains(.showPreview))
     }
 
-    func testMenuEquivalentMatchesLetterModifiersAndSpecialKeys() {
+    func testMenuEquivalentMatchesLetterModifiersAndSpecialKeys() throws {
         let letter = Shortcut(key: UInt32(kVK_ANSI_P), modifiers: UInt32(cmdKey | optionKey), label: "P")
         XCTAssertEqual(letter.menuEquivalent, "p")
         XCTAssertEqual(letter.eventModifiers, [.command, .option])
         XCTAssertEqual(Shortcut(key: UInt32(kVK_F5), modifiers: 0, label: "F5").menuEquivalent,
-                       String(UnicodeScalar(NSF5FunctionKey)!))
+                       try String(XCTUnwrap(UnicodeScalar(NSF5FunctionKey))))
         XCTAssertEqual(Shortcut(key: UInt32(kVK_LeftArrow), modifiers: UInt32(cmdKey), label: "←").menuEquivalent,
-                       String(UnicodeScalar(NSLeftArrowFunctionKey)!))
+                       try String(XCTUnwrap(UnicodeScalar(NSLeftArrowFunctionKey))))
     }
 }

@@ -1,7 +1,7 @@
 import AVFoundation
+@testable import CleanshotZ
 import CoreImage
 import XCTest
-@testable import CleanshotZ
 
 final class StudioKeystrokeTests: XCTestCase {
     private var log: StudioEventLog {
@@ -56,7 +56,7 @@ final class StudioCameraOverlayTests: XCTestCase {
 
     func testCameraLinesUpWithClips() throws {
         // The camera started half a second after the screen, and is 5 seconds long.
-        let source = StudioCameraSource(asset: AVMutableComposition(), track: try dummyTrack(), duration: 5, size: CGSize(width: 640, height: 480), offset: 0.5)
+        let source = try StudioCameraSource(asset: AVMutableComposition(), track: dummyTrack(), duration: 5, size: CGSize(width: 640, height: 480), offset: 0.5)
         let first = try XCTUnwrap(source.range(for: StudioClip(start: 0, end: 2)))
         XCTAssertEqual(first.0.start.seconds, 0, accuracy: 1e-6)
         XCTAssertEqual(first.0.end.seconds, 1.5, accuracy: 1e-6)

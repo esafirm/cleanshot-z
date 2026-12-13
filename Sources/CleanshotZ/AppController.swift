@@ -1,9 +1,11 @@
 import AppKit
 import AVFoundation
 import Carbon
-import Quartz
+import QuickLookUI
 import SwiftUI
 
+// The app delegate still holds most of the app. BACKLOG.md tracks splitting it up.
+// swiftlint:disable file_length type_body_length
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Cleanshot Z"
@@ -30,24 +32,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var systemAudio: Bool {
         didSet { defaults.set(systemAudio, forKey: "systemAudio") }
     }
+
     @Published var microphone: Bool {
         didSet { defaults.set(microphone, forKey: "microphone") }
     }
+
     @Published var showsCursor: Bool {
         didSet { defaults.set(showsCursor, forKey: "showsCursor") }
     }
+
     @Published var showsClicks: Bool {
         didSet { defaults.set(showsClicks, forKey: "showsClicks") }
     }
+
     @Published var compressionReduction: Double {
         didSet { defaults.set(compressionReduction, forKey: "compressionReduction") }
     }
+
     @Published var freezeScreen: Bool {
         didSet { defaults.set(freezeScreen, forKey: "freezeScreen") }
     }
+
     @Published var showMagnifier: Bool {
         didSet { defaults.set(showMagnifier, forKey: "showMagnifier") }
     }
+
     /// Days to keep capture history. Zero keeps it forever, -1 turns history off.
     @Published var historyRetention: Int {
         didSet {
@@ -56,26 +65,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             if historyRetention < 0 { history.clear() }
         }
     }
-    /// Days to keep Studio projects after their last edit. Zero keeps them forever.
+
     /// The edits new Studio projects start with.
     @Published var studioDefaults: StudioDefaults {
         didSet { studioDefaults.save(defaults) }
     }
+
+    /// Days to keep Studio projects after their last edit. Zero keeps them forever.
     @Published var studioRetention: Int {
         didSet {
             defaults.set(studioRetention, forKey: "studioRetention")
             pruneStudio()
         }
     }
+
     @Published var afterCapture: AfterCaptureSettings {
         didSet { defaults.set(try? JSONEncoder().encode(afterCapture), forKey: "afterCapture") }
     }
+
     @Published var previewOnRight: Bool {
         didSet {
             defaults.set(previewOnRight, forKey: "previewOnRight")
             if preview?.isVisible == true { showPreview(on: preview?.screen) }
         }
     }
+
     /// Seconds before Quick Preview hides itself, or zero to keep it.
     @Published var previewAutoClose: Int {
         didSet {
@@ -83,6 +97,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             scheduleAutoClose()
         }
     }
+
     private var autoCloseTimer: Timer?
     /// Bumped by every `fitPreview`, so only the latest one shrinks the panel.
     private var previewFitToken = 0
@@ -97,29 +112,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var selectionAspect: String {
         didSet { defaults.set(selectionAspect, forKey: "selectionAspect") }
     }
+
     @Published var fixedSize: CGSize {
         didSet { defaults.set([fixedSize.width, fixedSize.height], forKey: "fixedSize") }
     }
+
     /// Seconds before a screenshot is taken, 0 for none.
     @Published var selfTimer: Int {
         didSet { defaults.set(selfTimer, forKey: "selfTimer") }
     }
+
     @Published var hideDesktopIcons: Bool {
         didSet { defaults.set(hideDesktopIcons, forKey: "hideDesktopIcons") }
     }
+
     @Published var camera: Bool {
         didSet { defaults.set(camera, forKey: "camera") }
     }
+
     /// Seconds of countdown before a recording starts, 0 for none.
     @Published var recordingCountdown: Int {
         didSet { defaults.set(recordingCountdown, forKey: "recordingCountdown") }
     }
+
     @Published var fileNamePattern: String {
         didSet { defaults.set(fileNamePattern, forKey: FileNamePattern.defaultsKey) }
     }
+
     @Published var keystrokes: KeystrokeMode {
         didSet { defaults.set(keystrokes.rawValue, forKey: "keystrokes") }
     }
+
     @Published var hidesNotifications: Bool {
         didSet { defaults.set(hidesNotifications, forKey: "hidesNotifications") }
     }
@@ -233,7 +256,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         if defaults.bool(forKey: "setupGuideOpen"), Bundle.main.bundleURL.pathExtension == "app" {
             DispatchQueue.main.async { [weak self] in self?.showSetupGuide() }
         } else if !defaults.bool(forKey: "setupGuideShown"), Bundle.main.bundleURL.pathExtension == "app",
-           !CGPreflightScreenCaptureAccess() {
+                  !CGPreflightScreenCaptureAccess() {
             // The guide covers the macOS shortcut conflict too, so the launch alert waits for the next start.
             defaults.set(true, forKey: "setupGuideShown")
             DispatchQueue.main.async { [weak self] in self?.showSetupGuide() }
@@ -256,7 +279,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     /// CLEANSHOTZ_DEMO_VIDEO: video path for the video-editor state.
     /// CLEANSHOTZ_DEMO_OUT: PNG path that receives an off-screen render of each window.
     /// CLEANSHOTZ_DEMO_BACKDROP: image path drawn behind HUD states.
-    private func showDemo(_ demo: String) {
+    /// One case per demo state, so it grows with the states. Debug builds only.
+    private func showDemo(_ demo: String) { // swiftlint:disable:this cyclomatic_complexity function_body_length
         let env = ProcessInfo.processInfo.environment
         let backdrop = env["CLEANSHOTZ_DEMO_BACKDROP"].flatMap { NSImage(contentsOfFile: $0) }
         switch demo {
@@ -374,7 +398,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                   let result = try? CaptureResult(png: data) else { break }
             pin(result, on: NSScreen.main)
         case "color-picker":
-            guard let image = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() else { break }
+            guard let image = CGContext(
+                data: nil,
+                width: 4,
+                height: 4,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.makeImage() else { break }
             let document = AnnotationDocument(image: image)
             document.setColor(AnnotationDocument.palette[6])
             showStage(size: CGSize(width: 420, height: 520), backdrop: nil) {
@@ -400,7 +432,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         default:
             if demo.hasPrefix("settings") {
                 let name = demo.split(separator: "-", maxSplits: 1).dropFirst().first.map(String.init)
-                settingsPage = SettingsPage.allCases.first { "\($0)" == name } ?? .general
+                settingsPage = SettingsPage.allCases.first { name == "\($0)" } ?? .general
                 showSettings()
             }
         }
@@ -416,8 +448,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    private func showStage<Content: View>(size: CGSize, backdrop: NSImage?, alignment: Alignment = .center,
-                                          @ViewBuilder content: () -> Content) {
+    private func showStage(size: CGSize, backdrop: NSImage?, alignment: Alignment = .center,
+                           @ViewBuilder content: () -> some View) {
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.title = "Demo Stage"
@@ -495,11 +527,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         menu.autoenablesItems = false
 
         if let recordingPhase {
-            let title: String
-            switch recordingPhase {
-            case .starting: title = recordingHasStarted ? "Stop Recording" : "Cancel Recording"
-            case .recording, .paused: title = "Stop Recording"
-            case .stopping: title = "Saving Recording…"
+            let title: String = switch recordingPhase {
+            case .starting: recordingHasStarted ? "Stop Recording" : "Cancel Recording"
+            case .recording, .paused: "Stop Recording"
+            case .stopping: "Saving Recording…"
             }
             let stop = menuItem(for: .record, title: title)
             stop.isEnabled = recordingPhase != .stopping
@@ -700,20 +731,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         selection.onFinish = { [weak self] result in
             guard let self else { return }
             self.selection = nil
-            self.hideConfirmPanel()
+            hideConfirmPanel()
             // Placed again from scratch, since a slide-out may have been cut off halfway. Skipped once the last card is gone.
             // It fades back in place: it only stepped aside, and a slide would still be running when the new capture arrives.
-            if restorePreview, self.currentItem != nil { self.showPreview(on: previewScreen, expand: false, slide: false) }
-            if let result { self.finishSelection(result, purpose: purpose) } else { self.releaseDesktopCover() }
+            if restorePreview, currentItem != nil { showPreview(on: previewScreen, expand: false, slide: false) }
+            if let result { finishSelection(result, purpose: purpose) } else { releaseDesktopCover() }
         }
         if purpose == .recording || purpose == .scrolling {
             selection.onConfirm = { [weak self, weak selection] result in
                 guard let self, let selection else { return }
-                self.showConfirmPanel(for: result, selection: selection, purpose: purpose)
+                showConfirmPanel(for: result, selection: selection, purpose: purpose)
             }
             selection.onSubmit = { [weak self, weak selection] modifiers in
                 guard let self, let selection else { return }
-                self.submitRecording(RecordingFormat(modifiers: modifiers, primary: self.confirmModel.primary), selection: selection)
+                submitRecording(RecordingFormat(modifiers: modifiers, primary: confirmModel.primary), selection: selection)
             }
         }
         guard selection.show() else {
@@ -729,7 +760,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                     $0.windowLayer == 0 && $0.owningApplication?.processID != pid && !$0.frame.isEmpty
                 }
                 let windowInfo = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                             kCGNullWindowID) as? [[String: Any]]
+                                                            kCGNullWindowID) as? [[String: Any]]
                 let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.windowID, $0) })
                 selection?.windows = windowInfo?.compactMap {
                     guard let id = $0[kCGWindowNumber as String] as? CGWindowID else { return nil }
@@ -831,7 +862,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             captureInProgress = false
             releaseDesktopCover()
             guard let image else { return }
-            do { show(.screenshot(try CaptureResult(image)), on: result.screen) }
+            do { try show(.screenshot(CaptureResult(image)), on: result.screen) }
             catch { showError("Couldn’t complete the scrolling capture", error.localizedDescription) }
         }
         session.start()
@@ -879,7 +910,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
         let size = RecordingOptionsView.size
         let panel = confirmPanel ?? CapturePanel.overlay(CGRect(origin: .zero, size: size), title: "Recording Options",
-                                                          level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1))
+                                                         level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1))
         if confirmPanel == nil {
             let content = FirstMouseHostingView(rootView: RecordingOptionsView(app: self, model: confirmModel))
             content.sizingOptions = []
@@ -979,9 +1010,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             return false
         }
         // An app only sees a new Screen Recording permission after it reopens, so offer that too.
-        offerPrivacySettings("Allow screen capture",
-                             "Enable \(appName) in Screen & System Audio Recording, then quit and reopen it. If it’s already enabled after an update, turn it off and on again, then reopen.",
-                             pane: "Privacy_ScreenCapture", dismiss: "Later", reopen: true)
+        offerPrivacySettings("Allow screen capture", """
+        Enable \(appName) in Screen & System Audio Recording, then quit and reopen it. \
+        If it’s already enabled after an update, turn it off and on again, then reopen.
+        """, pane: "Privacy_ScreenCapture", dismiss: "Later", reopen: true)
         return false
     }
 
@@ -1007,7 +1039,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         captureInProgress = true
         Task { [self] in
             var options = options
-            if options.microphone, !(await deviceAllowed(.audio)) { options.microphone = false }
+            if options.microphone, await !deviceAllowed(.audio) { options.microphone = false }
             // Studio records the camera to its own file, so the bubble stays out of the screen recording.
             if camera, await deviceAllowed(.video) { showCamera(in: recordingArea(source, screen: screen), inCapture: project == nil) }
             if project == nil, keystrokes != .off, case .display = source { showKeystrokes(in: recordingArea(source, screen: screen)) }
@@ -1045,7 +1077,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 closeCamera()
                 closeKeystrokes()
                 releaseDesktopCover()
-                self.recordingDidChange()
+                recordingDidChange()
                 switch result {
                 case let .success(url) where format == .gif:
                     makeGIF(from: url, on: screen)
@@ -1185,7 +1217,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func confirmClearStudio() {
         let alert = NSAlert()
         alert.messageText = "Remove Studio projects?"
-        alert.informativeText = "This removes \(history.studioEntries.count) Studio projects, so they can’t be edited again. Videos you exported aren’t touched."
+        alert.informativeText = """
+        This removes \(history.studioEntries.count) Studio projects, so they can’t be edited again. \
+        Videos you exported aren’t touched.
+        """
         alert.addButton(withTitle: "Remove Projects")
         alert.addButton(withTitle: "Cancel")
         alert.buttons.first?.hasDestructiveAction = true
@@ -1212,7 +1247,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 return
             }
             if !quitAfterRecording {
-                do { show(.screenshot(try loadGIF(destination)), on: screen) } catch {
+                do { try show(.screenshot(loadGIF(destination)), on: screen) } catch {
                     showError("Couldn’t open the GIF", error.localizedDescription)
                 }
             }
@@ -1269,6 +1304,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         recording.restart()
         studio?.restart()
     }
+
     @objc func deleteRecording() { recording?.discard() }
 
     /// The recorded part of the screen in screen coordinates, used to place the camera bubble.
@@ -1331,8 +1367,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             let device = camera ? "camera" : "microphone"
             offerPrivacySettings(
                 "\(device.capitalized) access is off",
-                "This recording continues without the \(device). To \(camera ? "show yourself" : "record your voice"), allow \(appName) under Privacy & Security → \(device.capitalized).",
-                pane: camera ? "Privacy_Camera" : "Privacy_Microphone", dismiss: "Continue")
+                """
+                This recording continues without the \(device). \
+                To \(camera ? "show yourself" : "record your voice"), allow \(appName) under Privacy & Security → \(device.capitalized).
+                """,
+                pane: camera ? "Privacy_Camera" : "Privacy_Microphone", dismiss: "Continue"
+            )
             return false
         }
     }
@@ -1573,7 +1613,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     /// once past `PreviewLayout.collapseDistance` or `PreviewLayout.dismissDistance`.
     private func previewScroll(_ event: NSEvent) -> Bool {
         // Momentum after the fingers lift would pull again or reopen the tab.
-        if event.momentumPhase != [] { return true }
+        if !event.momentumPhase.isEmpty { return true }
         // Follow the fingers, not the content, so the gesture works with natural scrolling on or off.
         // A wheel rolled toward you counts as down.
         let scale: CGFloat = (event.hasPreciseScrollingDeltas ? 1 : 16) * (event.isDirectionInvertedFromDevice ? 1 : -1)
@@ -1591,7 +1631,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         if event.phase == .ended || event.phase == .cancelled {
             endPull()
-        } else if event.phase == [] {
+        } else if event.phase.isEmpty {
             // A mouse wheel has no phases, so the pull ends once the wheel rests.
             wheelPullEnd?.invalidate()
             wheelPullEnd = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
@@ -1640,11 +1680,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     private func previewKey(_ event: NSEvent) -> Bool {
         guard !event.isARepeat, let pressed = Shortcut(event: event) else { return false }
-        for action in Action.previewActions {
-            if bindings[action]?.matches(pressed) == true {
-                usePreview(action)
-                return true
-            }
+        for action in Action.previewActions where bindings[action]?.matches(pressed) == true {
+            usePreview(action)
+            return true
         }
         if let copy = bindings[.copy], copy.modifiers & UInt32(optionKey) == 0,
            copy.key == pressed.key, pressed.modifiers == copy.modifiers | UInt32(optionKey) {
@@ -1817,7 +1855,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         switch currentItem {
         case let .screenshot(result) where result.fileURL == nil:
             do {
-                NSWorkspace.shared.activateFileViewerSelecting([try result.save(in: outputFolder)])
+                try NSWorkspace.shared.activateFileViewerSelecting([result.save(in: outputFolder)])
             } catch {
                 showError("Couldn’t save the screenshot", error.localizedDescription)
                 return
@@ -1832,7 +1870,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     func rotateCurrentLeft() {
         guard case let .screenshot(result) = currentItem, result.type != .gif else { return }
         do {
-            items[itemIndex] = .screenshot(try result.rotatedLeft())
+            items[itemIndex] = try .screenshot(result.rotatedLeft())
         } catch {
             showError("Couldn’t rotate the screenshot", error.localizedDescription)
         }
@@ -1927,14 +1965,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case .screenshot:
             do {
                 let type = UTType(filenameExtension: url.pathExtension) ?? .png
-                show(.screenshot(try CaptureResult(data: Data(contentsOf: url), type: type, filename: entry.name)),
-                     on: screen, record: false)
+                try show(.screenshot(CaptureResult(data: Data(contentsOf: url), type: type, filename: entry.name)),
+                         on: screen, record: false)
             } catch {
                 showError("Couldn’t restore the capture", error.localizedDescription)
             }
         case .gif:
             do {
-                show(.screenshot(try loadGIF(url)), on: screen, record: false)
+                try show(.screenshot(loadGIF(url)), on: screen, record: false)
             } catch {
                 showError("Couldn’t restore the capture", error.localizedDescription)
             }
@@ -1946,7 +1984,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 return
             }
             Task { @MainActor in
-                self.show(.recording(await VideoPreview.load(url)), on: screen, record: false)
+                await self.show(.recording(VideoPreview.load(url)), on: screen, record: false)
             }
         }
     }
@@ -2108,7 +2146,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let keys = systemConflicts.compactMap { bindings[$0]?.glyphs }.sorted().joined(separator: ", ")
         let alert = NSAlert()
         alert.messageText = "macOS screenshot shortcuts use \(keys)"
-        alert.informativeText = "Turn them off so these keys open \(appName) instead of the macOS screenshot tool. You can turn them back on in System Settings → Keyboard → Keyboard Shortcuts → Screenshots."
+        alert.informativeText = """
+        Turn them off so these keys open \(appName) instead of the macOS screenshot tool. \
+        You can turn them back on in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.
+        """
         alert.addButton(withTitle: "Turn Off macOS Shortcuts")
         alert.addButton(withTitle: "Not Now")
         alert.showsSuppressionButton = true
@@ -2134,7 +2175,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         shortcuts.unregisterAll()
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if Int(event.keyCode) == kVK_Escape, event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty {
+            if Int(event.keyCode) == kVK_Escape, event.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]) {
                 finishEditing()
             } else if !event.isARepeat, let shortcut = Shortcut(event: event) {
                 accept(shortcut, for: action)
@@ -2225,3 +2266,5 @@ extension AppController: @preconcurrency QLPreviewPanelDataSource {
         quickLookURL as NSURL?
     }
 }
+
+// swiftlint:enable file_length type_body_length

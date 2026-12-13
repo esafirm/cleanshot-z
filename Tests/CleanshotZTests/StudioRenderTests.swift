@@ -1,8 +1,9 @@
 import AVFoundation
+@testable import CleanshotZ
 import CoreImage
 import ImageIO
+import os
 import XCTest
-@testable import CleanshotZ
 
 final class StudioTimelineTests: XCTestCase {
     func testEmptyClipsKeepTheWholeRecording() {
@@ -84,7 +85,7 @@ final class StudioEventLookupTests: XCTestCase {
         let middle = try XCTUnwrap(log.cursorPosition(at: 0.5))
         XCTAssertEqual(middle.x, 5, accuracy: 1e-9)
         XCTAssertEqual(middle.y, 10, accuracy: 1e-9)
-        XCTAssertEqual(log.cursorPosition(at: -1), CGPoint(x: 0, y: 0))
+        XCTAssertEqual(log.cursorPosition(at: -1), CGPoint.zero)
         XCTAssertEqual(log.cursorPosition(at: 5), CGPoint(x: 10, y: 20))
         XCTAssertNil(StudioEventLog(width: 1, height: 1, scale: 1).cursorPosition(at: 0))
     }
@@ -297,10 +298,9 @@ final class StudioExporterTests: XCTestCase {
         var document = StudioProject(name: "Test", created: .now)
         document.export.format = .gif
         let output = folder.appendingPathComponent("out.gif")
-        var reports: [Double] = []
-        let lock = NSLock()
+        let reports = OSAllocatedUnfairLock(initialState: [Double]())
         try await StudioExporter.export(document, assets: assets, to: output) { value in
-            lock.withLock { reports.append(value) }
+            reports.withLock { $0.append(value) }
         }
 
         let gif = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
@@ -309,7 +309,7 @@ final class StudioExporterTests: XCTestCase {
         let size = StudioExporter.renderSize(document, video: CGSize(width: 320, height: 180))
         XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, Int(size.width))
         XCTAssertLessThanOrEqual(size.width, GIFEncoder.defaultMaxDimension)
-        XCTAssertEqual(lock.withLock { reports.last }, 1)
+        XCTAssertEqual(reports.withLock { $0.last }, 1)
         let leftovers = try FileManager.default.contentsOfDirectory(at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("Studio GIF ") }
         XCTAssertTrue(leftovers.isEmpty, "The video the GIF was made from is removed")

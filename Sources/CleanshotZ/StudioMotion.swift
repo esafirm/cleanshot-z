@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 /// The cursor as Studio draws it: the logged path, smoothed by a critically damped spring and pinned back to
 /// the real position around clicks, with an opacity for hiding it when idle. Sampled at a fixed rate in source
@@ -34,8 +33,6 @@ struct StudioCursorPath: Equatable {
     static func stiffness(_ smoothing: Double) -> Double {
         36 * pow(0.14, min(max(smoothing, 0), 1))
     }
-
-    var isEmpty: Bool { points.isEmpty }
 
     /// The drawn position at `time`, in event log points.
     func position(at time: Double) -> CGPoint? {

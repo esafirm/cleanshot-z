@@ -136,7 +136,7 @@ enum ScreenCapture {
     }
 
     static func capture(_ source: CaptureSource) async throws -> CaptureResult {
-        try CaptureResult(await image(source))
+        try await CaptureResult(image(source))
     }
 
     static func image(_ source: CaptureSource) async throws -> CGImage {

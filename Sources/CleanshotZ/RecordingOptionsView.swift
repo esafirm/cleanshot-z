@@ -152,8 +152,8 @@ struct RecordingOptionsView: View {
         format == model.primary ? "↩" : "⌘↩"
     }
 
-    private func actionRow<Icon: View>(title: String, shortcut: String, format: RecordingFormat,
-                                       @ViewBuilder icon: () -> Icon) -> some View {
+    private func actionRow(title: String, shortcut: String, format: RecordingFormat,
+                           @ViewBuilder icon: () -> some View) -> some View {
         Button {
             model.onSubmit(format)
         } label: {
@@ -212,4 +212,3 @@ struct RecordingOptionsView: View {
         .disabled(model.isWindow)
     }
 }
-

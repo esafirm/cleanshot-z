@@ -1,5 +1,5 @@
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 @MainActor
 final class SelectionTests: XCTestCase {

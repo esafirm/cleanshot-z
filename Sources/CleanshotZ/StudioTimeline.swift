@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 /// Maps time in the edited video (output time) to time in `screen.mp4` (source time) across the kept clips.
 struct StudioTimeline: Equatable {
@@ -97,12 +96,6 @@ struct StudioLayout: Equatable {
         screen = CGRect(x: (render.width - screenSize.width) / 2, y: (render.height - screenSize.height) / 2,
                         width: screenSize.width, height: screenSize.height)
         cornerRadius = background.visible ? background.cornerRadius * min(screenSize.width, screenSize.height) : 0
-    }
-
-    /// A point on the recording, in pixels from its top left, on the canvas.
-    func canvasPoint(videoPixel point: CGPoint, video: CGSize) -> CGPoint {
-        let scale = screen.width / video.width
-        return CGPoint(x: screen.minX + point.x * scale, y: screen.maxY - point.y * scale)
     }
 }
 

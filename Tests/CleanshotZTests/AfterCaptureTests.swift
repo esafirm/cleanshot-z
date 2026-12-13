@@ -1,5 +1,5 @@
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class AfterCaptureTests: XCTestCase {
     func testDefaultsShowTheOverlay() {

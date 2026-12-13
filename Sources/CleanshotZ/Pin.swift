@@ -113,10 +113,9 @@ final class PinWindow: NSObject, NSWindowDelegate {
     }
 
     private func item(_ title: String, key: String = "", action: @escaping (PinWindow) -> Void) -> NSMenuItem {
-        let item = ClosureMenuItem(title: title, keyEquivalent: key) { [weak self] in
+        ClosureMenuItem(title: title, keyEquivalent: key) { [weak self] in
             if let self { action(self) }
         }
-        return item
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -134,7 +133,8 @@ private final class ClosureMenuItem: NSMenuItem {
         target = self
     }
 
-    required init(coder: NSCoder) { fatalError() }
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func run() { handler() }
 }
@@ -235,7 +235,7 @@ private final class PinContentView: NSView {
     /// Sliding up makes the image more solid and sliding down fades it, following the fingers whether natural
     /// scrolling is on or off. With Command held, a mouse wheel zooms instead, since a mouse can't pinch.
     override func scrollWheel(with event: NSEvent) {
-        guard let owner, event.momentumPhase == [] else { return }
+        guard let owner, event.momentumPhase.isEmpty else { return }
         let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 20
         if event.modifierFlags.contains(.command) {
             owner.zoom(to: owner.scale * (1 + step))

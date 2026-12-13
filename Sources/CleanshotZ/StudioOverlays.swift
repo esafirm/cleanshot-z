@@ -14,15 +14,15 @@ struct StudioCameraSource: @unchecked Sendable {
     /// Time in `screen.mp4` where the camera file starts.
     let offset: Double
 
-    static func load(_ url: URL, offset: Double) async -> StudioCameraSource? {
+    static func load(_ url: URL, offset: Double) async -> Self? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let (size, transform) = try? await track.load(.naturalSize, .preferredTransform),
               let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0 else { return nil }
         let upright = CGRect(origin: .zero, size: size).applying(transform)
-        return StudioCameraSource(asset: asset, track: track, duration: duration, size: CGSize(width: abs(upright.width), height: abs(upright.height)),
-                                  offset: offset)
+        return Self(asset: asset, track: track, duration: duration, size: CGSize(width: abs(upright.width), height: abs(upright.height)),
+                    offset: offset)
     }
 
     /// The part of the camera file that plays alongside `clip` of the screen, and where it starts in the clip.
@@ -68,7 +68,9 @@ struct StudioOverlays {
             cameraRect = rect
             cameraMask = generator.outputImage
             cameraFrame = Self.cameraFrame(rect: rect, radius: radius).map { CIImage(cgImage: $0.image).transformed(
-                by: CGAffineTransform(translationX: $0.origin.x, y: $0.origin.y)) }
+                by: CGAffineTransform(translationX: $0.origin.x, y: $0.origin.y)
+            )
+            }
         } else {
             cameraRect = nil
             cameraMask = nil

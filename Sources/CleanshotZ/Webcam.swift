@@ -1,5 +1,7 @@
 import AppKit
-import AVFoundation
+
+// AVCaptureSession is safe to start and stop from its own serial queue, as Apple documents, so its captures there are fine.
+@preconcurrency import AVFoundation
 
 /// The floating camera bubble shown while recording, like CleanShot's webcam overlay.
 /// Unlike the rest of the app's windows, it's included in display recordings, except in Studio Mode,
@@ -21,6 +23,7 @@ final class CameraBubble: NSObject {
     private var shape: Shape {
         didSet { UserDefaults.standard.set(shape.rawValue, forKey: "cameraShape"); layout() }
     }
+
     private var size: Size {
         didSet { UserDefaults.standard.set(size.rawValue, forKey: "cameraSize"); layout() }
     }

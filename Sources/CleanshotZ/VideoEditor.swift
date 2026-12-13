@@ -34,9 +34,11 @@ final class VideoEditorModel: ObservableObject {
             hevc = newValue == .hevc
         }
     }
+
     @Published var includeAudio = true {
         didSet { player.isMuted = !includeAudio }
     }
+
     private var observer: Any?
 
     /// Shortest clip the trim handles allow, in seconds.
@@ -80,7 +82,7 @@ final class VideoEditorModel: ObservableObject {
 
     private func load() async {
         let asset = AVURLAsset(url: video.url)
-        hasAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+        hasAudio = await !((try? asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
         if let track = try? await asset.loadTracks(withMediaType: .video).first,
            let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) {
             let rect = CGRect(origin: .zero, size: size).applying(transform)
@@ -252,12 +254,12 @@ private struct VideoEditorView: View {
                 }
                 PlayerSurface(player: model.player)
             }
-                // The title bar's safe area already keeps the video below the title.
-                .padding(.top, 12)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .underPageBackgroundColor))
+            // The title bar's safe area already keeps the video below the title.
+            .padding(.top, 12)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .underPageBackgroundColor))
             Divider()
             VStack(spacing: 12) {
                 HStack(spacing: 12) {
@@ -441,8 +443,8 @@ private struct TrimTimeline: View {
 
     private func trimHandle(chevron: String, height: CGFloat) -> some View {
         UnevenRoundedRectangle(cornerRadii: chevron.hasSuffix("left")
-                               ? .init(topLeading: 6, bottomLeading: 6)
-                               : .init(bottomTrailing: 6, topTrailing: 6), style: .continuous)
+            ? .init(topLeading: 6, bottomLeading: 6)
+            : .init(bottomTrailing: 6, topTrailing: 6), style: .continuous)
             .fill(Color.yellow)
             .frame(width: handle, height: height)
             .overlay {

@@ -29,7 +29,7 @@ Agreed in the interview on 2026-12-11.
 - `Keystrokes.swift` shows a live keystroke overlay window, also captured into the video. It already parses key events into labels (`Keystroke`, `KeystrokeMode.shortcuts`) using a global `NSEvent` monitor, which needs Accessibility access.
 - `VideoEditor.swift` trims start and end and exports through `Compressor.exportVideo` (H.264 via `AVAssetWriter`, no encoder spec, so hardware use is up to the system).
 - `Annotate.swift` has `BackgroundStyle` (gradient, wallpaper, solid fills) for screenshots.
-- Settings already follow the 5.0 sidebar look (`SettingsPage` in `Views.swift`).
+- Settings already follow the 5.0 sidebar look (`SettingsPage` in `SettingsView.swift`).
 
 Everything drawn into the video today can't be changed later. That is the core gap.
 

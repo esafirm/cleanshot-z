@@ -1,5 +1,5 @@
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class StudioCursorPathTests: XCTestCase {
     /// Rests at x 100 for a second, then jumps to x 500 and rests there for two seconds.
@@ -105,7 +105,7 @@ final class StudioSmartZoomTests: XCTestCase {
     func testTypingBurstZooms() {
         let few = StudioZoom.auto(from: log(clicks: [], typing: [1, 1.2, 1.4]), duration: 20)
         XCTAssertTrue(few.isEmpty, "A few key presses aren't typing")
-        let burst = StudioZoom.auto(from: log(clicks: [], typing: stride(from: 5.0, through: 7, by: 0.25).map { $0 }), duration: 20)
+        let burst = StudioZoom.auto(from: log(clicks: [], typing: Array(stride(from: 5.0, through: 7, by: 0.25))), duration: 20)
         XCTAssertEqual(burst.count, 1)
         XCTAssertEqual(burst[0].start, 4.5, accuracy: 1e-9)
         XCTAssertEqual(burst[0].end, 8, accuracy: 1e-9)
@@ -260,9 +260,9 @@ final class StudioClipEditTests: XCTestCase {
     }
 
     func testDeletingTheMiddleCutsItOut() throws {
-        let split = StudioTimeline(clips: try XCTUnwrap(whole.splitting(at: 3, minimum: 0.3)), sourceDuration: 10)
-        let three = StudioTimeline(clips: try XCTUnwrap(split.splitting(at: 6, minimum: 0.3)), sourceDuration: 10)
-        let cut = StudioTimeline(clips: try XCTUnwrap(three.deleting(1)), sourceDuration: 10)
+        let split = try StudioTimeline(clips: XCTUnwrap(whole.splitting(at: 3, minimum: 0.3)), sourceDuration: 10)
+        let three = try StudioTimeline(clips: XCTUnwrap(split.splitting(at: 6, minimum: 0.3)), sourceDuration: 10)
+        let cut = try StudioTimeline(clips: XCTUnwrap(three.deleting(1)), sourceDuration: 10)
         XCTAssertEqual(cut.clips, [.init(start: 0, end: 3), .init(start: 6, end: 10)])
         XCTAssertEqual(cut.duration, 7)
         XCTAssertEqual(cut.sourceTime(output: 3.5), 6.5, accuracy: 1e-9)

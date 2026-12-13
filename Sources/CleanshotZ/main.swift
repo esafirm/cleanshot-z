@@ -7,7 +7,7 @@ private func migrateLegacyDefaults() {
     let marker = "migratedFromFramemark"
     guard Bundle.main.bundleIdentifier != nil, !defaults.bool(forKey: marker) else { return }
     for (key, value) in defaults.persistentDomain(forName: "com.framemark.capture") ?? [:]
-    where defaults.object(forKey: key) == nil {
+        where defaults.object(forKey: key) == nil {
         defaults.set(value, forKey: key)
     }
     defaults.set(true, forKey: marker)

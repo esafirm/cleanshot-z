@@ -1,5 +1,3 @@
-import Foundation
-
 /// What happens right after a capture, chosen separately for screenshots and recordings.
 enum AfterCaptureAction: String, CaseIterable, Codable, Identifiable {
     case overlay, copy, save, annotate, pin, editVideo
@@ -27,7 +25,7 @@ struct AfterCaptureSettings: Codable, Equatable {
 
     /// The actions for a capture. GIFs follow the recording column but can't open the video editor.
     func actions(screenshot isScreenshot: Bool, gif: Bool = false) -> Set<AfterCaptureAction> {
-        if isScreenshot && !gif { return screenshot.filter(\.forScreenshots) }
+        if isScreenshot, !gif { return screenshot.filter(\.forScreenshots) }
         var actions = recording.filter(\.forRecordings)
         if gif { actions.remove(.editVideo) }
         // Recordings are written to the export folder as they're made.
@@ -42,8 +40,6 @@ struct AfterCaptureSettings: Codable, Equatable {
     mutating func set(_ action: AfterCaptureAction, recording isRecording: Bool, on: Bool) {
         if isRecording {
             if on { recording.insert(action) } else { recording.remove(action) }
-        } else {
-            if on { screenshot.insert(action) } else { screenshot.remove(action) }
-        }
+        } else if on { screenshot.insert(action) } else { screenshot.remove(action) }
     }
 }

@@ -1,9 +1,9 @@
 import AppKit
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class StudioClockTests: XCTestCase {
-    // Two segments: host 100–102 and, after a pause, host 110–113.
+    /// Two segments: host 100–102 and, after a pause, host 110–113.
     private let clock = StudioClock(segments: [.init(hostStart: 100, duration: 2), .init(hostStart: 110, duration: 3)])
 
     func testMapsHostTimesAcrossSegments() throws {
@@ -87,8 +87,8 @@ final class RecordingFormatTests: XCTestCase {
         XCTAssertEqual(RecordingFormat(modifiers: .option, primary: .studio), .gif)
     }
 
-    func testStudioLink() {
-        XCTAssertEqual(Action(url: URL(string: "cleanshotz://record-studio")!), .recordStudio)
+    func testStudioLink() throws {
+        XCTAssertEqual(try Action(url: XCTUnwrap(URL(string: "cleanshotz://record-studio"))), .recordStudio)
     }
 }
 
@@ -145,13 +145,13 @@ final class StudioHistoryTests: XCTestCase {
 
     func testCaptureLimitAndClearLeaveProjectsAlone() throws {
         let history = CaptureHistory(folder: folder)
-        history.add(.screenshot(try screenshot()))
+        try history.add(.screenshot(screenshot()))
         let project = try project(named: "Studio")
         history.addStudio(project, thumbnail: nil)
 
         history.prune(keepingDays: 1, now: .now.addingTimeInterval(86400 * 30))
         XCTAssertEqual(history.entries.map(\.kind), [.studio])
-        history.add(.screenshot(try screenshot()))
+        try history.add(.screenshot(screenshot()))
         history.clear()
         XCTAssertEqual(history.entries.map(\.kind), [.studio])
         XCTAssertTrue(FileManager.default.fileExists(atPath: project.path))
@@ -161,7 +161,7 @@ final class StudioHistoryTests: XCTestCase {
         let history = CaptureHistory(folder: folder)
         let stale = try project(named: "Stale"), edited = try project(named: "Edited"), open = try project(named: "Open")
         for url in [stale, edited, open] { history.addStudio(url, thumbnail: nil) }
-        history.add(.screenshot(try screenshot()))
+        try history.add(.screenshot(screenshot()))
         let later = Date.now.addingTimeInterval(86400 * 8)
         try backdate(stale, days: 0)
         try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: StudioLibrary.document(edited).path)

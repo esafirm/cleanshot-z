@@ -1,7 +1,7 @@
 import AppKit
+@testable import CleanshotZ
 import ImageIO
 import XCTest
-@testable import CleanshotZ
 
 final class PreviewActionTests: XCTestCase {
     /// A 4×2 white image with a red top-left pixel.

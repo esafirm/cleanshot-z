@@ -143,8 +143,13 @@ struct AdvancedSettingsPage: View {
             } header: {
                 Text("Compression")
             } footer: {
-                Text("Starting point for the Compress option in Annotate and the video editor. Compression is applied when you export, and the original capture is kept.")
-                    .foregroundStyle(.secondary)
+                Text(
+                    """
+                    Starting point for the Compress option in Annotate and the video editor. \
+                    Compression is applied when you export, and the original capture is kept.
+                    """
+                )
+                .foregroundStyle(.secondary)
             }
             Section {
                 LabeledContent("Recording", value: "MP4 (H.264), 30 fps")
@@ -153,8 +158,13 @@ struct AdvancedSettingsPage: View {
             } header: {
                 Text("Video")
             } footer: {
-                Text("Exports use the Mac’s media engine, which is faster and keeps the fans quiet. Without one for the chosen size or codec, they encode in software.")
-                    .foregroundStyle(.secondary)
+                Text(
+                    """
+                    Exports use the Mac’s media engine, which is faster and keeps the fans quiet. \
+                    Without one for the chosen size or codec, they encode in software.
+                    """
+                )
+                .foregroundStyle(.secondary)
             }
             Section {
                 LabeledContent("Studio projects") {

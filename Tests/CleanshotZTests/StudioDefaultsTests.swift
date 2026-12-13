@@ -1,5 +1,5 @@
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class StudioDefaultsTests: XCTestCase {
     private var store: UserDefaults!
@@ -28,7 +28,7 @@ final class StudioDefaultsTests: XCTestCase {
         XCTAssertEqual(StudioDefaults.load(store), defaults)
     }
 
-    func testSettingsAddedLaterTakeTheirDefaults() throws {
+    func testSettingsAddedLaterTakeTheirDefaults() {
         // Saved by a version that only knew the background.
         store.set(Data(#"{"background":{"padding":0.1}}"#.utf8), forKey: StudioDefaults.key)
         let loaded = StudioDefaults.load(store)

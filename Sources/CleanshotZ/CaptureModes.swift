@@ -1,5 +1,5 @@
-import Carbon
 import AppKit
+import Carbon
 import ScreenCaptureKit
 import SwiftUI
 import Vision
@@ -20,7 +20,8 @@ enum TextRecognizer {
                 let lines = observations
                     .sorted { abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.01
                         ? $0.boundingBox.midY > $1.boundingBox.midY
-                        : $0.boundingBox.minX < $1.boundingBox.minX }
+                        : $0.boundingBox.minX < $1.boundingBox.minX
+                    }
                     .compactMap { $0.topCandidates(1).first?.string }
                 continuation.resume(returning: lines.joined(separator: "\n"))
             }

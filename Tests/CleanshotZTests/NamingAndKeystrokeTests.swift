@@ -1,11 +1,11 @@
 import AppKit
 import Carbon
-import XCTest
 @testable import CleanshotZ
+import XCTest
 
 final class FileNamePatternTests: XCTestCase {
     private let utc = TimeZone(identifier: "UTC")!
-    // 2026-03-04 05:06:07 UTC
+    /// 2026-03-04 05:06:07 UTC
     private let date = Date(timeIntervalSince1970: 1_772_600_767)
 
     func testStandardPatternReadsLikeMacOS() {

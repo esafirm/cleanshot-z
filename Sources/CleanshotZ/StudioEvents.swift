@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 
 /// Maps host clock times to times in a joined Studio recording. Each segment starts at the host time of
 /// its first frame and lasts as long as its file, so time spent paused falls between segments.
@@ -81,7 +80,8 @@ struct StudioEventLog: Codable, Equatable {
         var height: Double
     }
 
-    var version = currentVersion
+    /// Written to events.json so later versions can read older logs. Nothing reads it yet.
+    var version = currentVersion // swiftlint:disable:this unused_declaration
     /// The recorded area or window, in points.
     var width: Double
     var height: Double
@@ -219,14 +219,14 @@ final class StudioEventRecorder {
 
     private func sample() {
         let now = CACurrentMediaTime()
-        if case let .window(id) = target, tick % 4 == 0, let frame = Self.frame(of: id) {
+        if case let .window(id) = target, tick.isMultiple(of: 4), let frame = Self.frame(of: id) {
             origin = frame.origin
             log.windowFrames.append(.init(t: now, x: frame.minX, y: frame.minY, width: frame.width, height: frame.height))
         }
         if let location = CGEvent(source: nil)?.location {
             log.cursor.append(.init(t: now, x: location.x - origin.x, y: location.y - origin.y))
         }
-        if tick % 8 == 0 { sampleShape(at: now) }
+        if tick.isMultiple(of: 8) { sampleShape(at: now) }
         tick += 1
     }
 

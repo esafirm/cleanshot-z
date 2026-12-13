@@ -34,7 +34,7 @@ struct Keystroke: Equatable {
     init?(keyCode: Int, characters: String?, baseCharacters: String?, modifiers: NSEvent.ModifierFlags, mode: KeystrokeMode) {
         guard mode != .off else { return nil }
         let held = modifiers.intersection([.control, .option, .shift, .command])
-        let isShortcut = !held.intersection([.control, .option, .command]).isEmpty
+        let isShortcut = !held.isDisjoint(with: [.control, .option, .command])
         let name = Self.named[keyCode]
         if isShortcut {
             guard let key = name ?? baseCharacters?.uppercased(), !key.isEmpty else { return nil }
