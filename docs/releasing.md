@@ -38,6 +38,7 @@ Each release is tagged `v<version>`, like `v0.2.0`, on the commit that sets that
    ```
 
    This commits `Release - 0.2.0` with the new version and build number, tags `v0.2.0`, pushes `main` and the tag, and creates the GitHub release with `Cleanshot-Z-0.2.0.dmg` and `appcast.xml` attached. GitHub writes the release notes from the merged pull requests. Edit them on the release page if needed.
+5. Update the Homebrew cask in [esafirm/homebrew-tap](https://github.com/esafirm/homebrew-tap) (`Casks/cleanshot-z.rb`): set `version`, and set `sha256` to the output of `shasum -a 256 .build/release/Cleanshot-Z-0.2.0.dmg`. Installed copies update through Sparkle, so the cask only matters for new installs.
 
 ## How updates reach people
 

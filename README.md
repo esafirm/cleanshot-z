@@ -6,7 +6,17 @@ Cleanshot Z is a macOS menu bar app for screenshots and screen recordings. Captu
 
 ## Install
 
-Download the DMG from the latest release on GitHub and drag Cleanshot Z to Applications. The app isn't notarized, so the first time you open it, go to **System Settings → Privacy & Security** and click **Open Anyway**. After that it updates itself. Choose **Check for Updates…** from the menu bar to check now. See [docs/releasing.md](docs/releasing.md) for how releases are made.
+With Homebrew:
+
+```sh
+brew install --cask esafirm/tap/cleanshot-z
+```
+
+Newer Homebrew asks you to trust the tap first. Run `brew trust --cask esafirm/tap/cleanshot-z` and install again.
+
+Or download the DMG from the latest release on GitHub and drag Cleanshot Z to Applications.
+
+The app isn't notarized, so the first time you open it, go to **System Settings → Privacy & Security** and click **Open Anyway**. After that it updates itself. Choose **Check for Updates…** from the menu bar to check now. See [docs/releasing.md](docs/releasing.md) for how releases are made.
 
 ## Build and run
 
