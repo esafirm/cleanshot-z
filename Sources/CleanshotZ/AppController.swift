@@ -1442,12 +1442,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         PreviewLayout.size(cards: shownPreviews.count, hidden: items.count > previewCapacity, collapsed: previewCollapsed)
     }
 
-    /// The panel's frame in the bottom corner of `screen`.
+    /// The panel's frame in the bottom corner of `screen`, standing on the bottom edge. The folded tab is
+    /// centered under the card column.
     private func previewFrame(on screen: NSScreen?) -> CGRect? {
         guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return nil }
-        let size = previewSize
-        let x = previewOnRight ? visible.maxX - 10 - size.width : visible.minX + 10
-        return CGRect(origin: CGPoint(x: x, y: visible.minY + 10), size: size)
+        let size = previewSize, inset = PreviewLayout.inset
+        let column = PreviewLayout.card.width + 2 * PreviewLayout.margin
+        let columnX = previewOnRight ? visible.maxX - inset - column : visible.minX + inset
+        return CGRect(origin: CGPoint(x: columnX + (column - size.width) / 2, y: visible.minY), size: size)
     }
 
     /// Shows the stack, unfolded unless `expand` is false.
@@ -1521,7 +1523,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private func previewScroll(_ event: NSEvent) -> Bool {
         // Momentum after the fingers lift would pull again or reopen the tab.
         if event.momentumPhase != [] { return true }
-        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+        // Follow the fingers, not the content, so the gesture works with natural scrolling on or off.
+        // A wheel rolled toward you counts as down.
+        let scale: CGFloat = (event.hasPreciseScrollingDeltas ? 1 : 16) * (event.isDirectionInvertedFromDevice ? 1 : -1)
         let dx = event.scrollingDeltaX * scale, dy = event.scrollingDeltaY * scale
         if previewCollapsed {
             if dy < -1 { expandPreview() }
@@ -1600,6 +1604,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case kVK_Escape: hidePreview()
         case kVK_Space: quickLook()
         case kVK_UpArrow, kVK_LeftArrow: if previewCollapsed { expandPreview() } else { movePreview(by: -1) }
+        case kVK_DownArrow where itemIndex == shownPreviews.upperBound - 1: collapsePreview()
         case kVK_DownArrow, kVK_RightArrow: movePreview(by: 1)
         default: return false
         }

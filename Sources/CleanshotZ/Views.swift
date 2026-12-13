@@ -809,7 +809,10 @@ enum PreviewLayout {
     static let margin: CGFloat = 10
     /// Room above the top card for the older captures peeking out behind it.
     static let peek: CGFloat = 6
-    static let tab = CGSize(width: 104, height: 40)
+    /// Gap between the stack and the screen edges. The folded tab sits flush on the bottom edge instead.
+    static let inset: CGFloat = 10
+    /// The folded stack: a handle sticking up from the bottom screen edge under the card column.
+    static let tab = CGSize(width: 200, height: 34)
     /// How far the stack must be slid down to fold away.
     static let collapseDistance: CGFloat = 60
     /// How far a card must be swiped toward the screen edge to close.
@@ -820,12 +823,13 @@ enum PreviewLayout {
         max(1, Int((height - 2 * margin - peek + spacing) / (card.height + spacing)))
     }
 
-    /// The panel size for `count` cards, or for the tab when collapsed.
+    /// The panel size for `count` cards, or for the tab when collapsed. The panel's bottom is the screen's
+    /// bottom edge, so the stack's size includes the `inset` gap below it.
     static func size(cards count: Int, hidden: Bool, collapsed: Bool) -> CGSize {
-        if collapsed { return CGSize(width: tab.width + 2 * margin, height: tab.height + 2 * margin) }
+        if collapsed { return CGSize(width: tab.width + 2 * margin, height: tab.height + margin) }
         let cards = CGFloat(max(count, 1))
         return CGSize(width: card.width + 2 * margin,
-                      height: cards * card.height + (cards - 1) * spacing + 2 * margin + (hidden ? peek : 0))
+                      height: cards * card.height + (cards - 1) * spacing + 2 * margin + inset + (hidden ? peek : 0))
     }
 }
 
@@ -843,7 +847,6 @@ extension PreviewItem {
 struct PreviewView: View {
     @ObservedObject var app: AppController
 
-    private var alignment: Alignment { app.previewOnRight ? .bottomTrailing : .bottomLeading }
     private var pullProgress: CGFloat { min(app.previewPull / PreviewLayout.collapseDistance, 1) }
 
     /// Follows the pull up to the fold point, then resists.
@@ -853,17 +856,20 @@ struct PreviewView: View {
     }
 
     var body: some View {
-        ZStack(alignment: alignment) {
+        // The tab is centered under the card column, so it folds in place while the panel shrinks around it.
+        ZStack(alignment: .bottom) {
             if app.previewCollapsed {
                 PreviewTab(app: app)
-                    .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: app.previewOnRight ? .bottomTrailing : .bottomLeading)))
+                    .padding([.horizontal, .top], PreviewLayout.margin)
+                    .transition(.move(edge: .bottom))
             } else {
                 stack
+                    .padding(PreviewLayout.margin)
+                    .padding(.bottom, PreviewLayout.inset)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(PreviewLayout.margin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .environment(\.colorScheme, .dark)
         .animation(Motion.snap, value: app.items.map(\.id))
     }
@@ -928,55 +934,40 @@ private struct ShownPreview: Identifiable {
     var id: String { item.id }
 }
 
-/// The folded stack: the newest capture in miniature, how many are waiting, and a chevron to unfold.
+/// The folded stack: a handle sticking up from the bottom screen edge with a chevron to unfold it.
 private struct PreviewTab: View {
     @ObservedObject var app: AppController
+    @State private var hovering = false
 
     var body: some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous)
         Button(action: app.expandPreview) {
-            HStack(spacing: 0) {
-                miniature
-                Spacer(minLength: 6)
-                Text(verbatim: "\(app.items.count)")
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                Spacer(minLength: 6)
-                Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
-            }
-            .foregroundStyle(.white.opacity(0.9))
-            .padding(.leading, 7)
-            .padding(.trailing, 13)
-            .frame(width: PreviewLayout.tab.width, height: PreviewLayout.tab.height)
-            .background(Capsule().fill(Color(white: 0.1)))
-            .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
-            .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-            .contentShape(Capsule())
+            Chevron()
+                .stroke(.black.opacity(0.8), style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
+                .frame(width: 36, height: 9)
+                .offset(y: hovering ? -2 : 0)
+                .frame(width: PreviewLayout.tab.width, height: PreviewLayout.tab.height)
+                .background(shape.fill(Color(white: hovering ? 0.72 : 0.64).opacity(0.94)))
+                .overlay { shape.strokeBorder(.white.opacity(0.35), lineWidth: 0.5) }
+                .shadow(color: .black.opacity(0.25), radius: 6, y: -1)
+                .contentShape(shape)
         }
         .buttonStyle(PressableStyle())
-        .modifier(HoverGrow())
+        .onHover { hovering = $0 }
+        .animation(Motion.hover, value: hovering)
         .accessibilityLabel(app.items.count == 1 ? "Show the hidden capture" : "Show \(app.items.count) hidden captures")
-        .help("Show Quick Preview")
+        .help(app.items.count == 1 ? "Show Quick Preview" : "Show Quick Preview (\(app.items.count) captures)")
     }
 
-    private var miniature: some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        return ZStack {
-            if app.items.count > 1 {
-                shape.fill(Color(white: 0.3))
-                    .frame(width: 34, height: 22)
-                    .offset(y: -5)
+    /// A wide, flat caret pointing up.
+    private struct Chevron: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+                path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+                path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
             }
-            Group {
-                if let image = app.items.last?.thumbnailImage {
-                    Image(nsImage: image).resizable().scaledToFill()
-                } else {
-                    Color(white: 0.2)
-                }
-            }
-            .frame(width: 40, height: 26)
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(.white.opacity(0.2)) }
         }
-        .frame(height: 32, alignment: .bottom)
     }
 }
 
@@ -1082,6 +1073,9 @@ private struct PreviewCard: View {
                     }
                     Spacer()
                     cornerButton("Close", symbol: "xmark", action: app.removeCurrentPreview)
+                }
+                .overlay {
+                    cornerButton("Fold to Screen Edge (or slide down)", symbol: "chevron.down", action: app.collapsePreview)
                 }
                 Spacer()
                 HStack(spacing: 6) {
@@ -1195,6 +1189,7 @@ private struct PreviewCard: View {
         }
         Button("Open in Mail…", action: app.mailCurrent)
         Divider()
+        Button("Fold to Screen Edge", action: app.collapsePreview)
         Button("Temporarily Hide", action: app.hidePreview)
         Button("Close", action: app.removeCurrentPreview)
     }
