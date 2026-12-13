@@ -146,7 +146,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var studio: StudioSession?
     private var studioWindows: [StudioEditorWindow] = []
     private var captureInProgress = false
-    private var requestedPermission = false
     private var quitAfterRecording = false
     /// GIFs being made from finished recordings, one after another. Quitting waits for them.
     private var gifConversion: Task<Void, Never>?
@@ -191,7 +190,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         selfTimer = UserDefaults.standard.integer(forKey: "selfTimer")
         hideDesktopIcons = UserDefaults.standard.bool(forKey: "hideDesktopIcons")
         freezeScreen = UserDefaults.standard.bool(forKey: "freezeScreen")
-        showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? true
+        showMagnifier = UserDefaults.standard.object(forKey: "showMagnifier") as? Bool ?? false
         historyRetention = UserDefaults.standard.object(forKey: "historyRetention") as? Int ?? 30
         studioRetention = UserDefaults.standard.object(forKey: "studioRetention") as? Int ?? 7
         studioDefaults = StudioDefaults.load()
@@ -227,7 +226,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             }
         }
         // Once, and only for a new install: a Mac that already allows screen capture has used the app before.
-        if !defaults.bool(forKey: "setupGuideShown"), Bundle.main.bundleURL.pathExtension == "app",
+        // Granting Screen Recording makes macOS quit and reopen the app, so a guide still open then comes back.
+        if defaults.bool(forKey: "setupGuideOpen"), Bundle.main.bundleURL.pathExtension == "app" {
+            DispatchQueue.main.async { [weak self] in self?.showSetupGuide() }
+        } else if !defaults.bool(forKey: "setupGuideShown"), Bundle.main.bundleURL.pathExtension == "app",
            !CGPreflightScreenCaptureAccess() {
             // The guide covers the macOS shortcut conflict too, so the launch alert waits for the next start.
             defaults.set(true, forKey: "setupGuideShown")
@@ -955,13 +957,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     private func checkPermission() -> Bool {
         if CGPreflightScreenCaptureAccess() { return true }
-        if !requestedPermission {
-            requestedPermission = true
-            return CGRequestScreenCaptureAccess()
+        // The first time, the macOS prompt explains it and links to System Settings.
+        if !ScreenAccess.wasRequested {
+            ScreenAccess.request()
+            return false
         }
+        // An app only sees a new Screen Recording permission after it reopens, so offer that too.
         offerPrivacySettings("Allow screen capture",
-                             "Enable \(appName) in Screen & System Audio Recording. If it’s already enabled after an update, turn it off and on again, then reopen the app.",
-                             pane: "Privacy_ScreenCapture", dismiss: "Later")
+                             "Enable \(appName) in Screen & System Audio Recording, then quit and reopen it. If it’s already enabled after an update, turn it off and on again, then reopen.",
+                             pane: "Privacy_ScreenCapture", dismiss: "Later", reopen: true)
         return false
     }
 
@@ -1316,16 +1320,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     /// Explains that a privacy permission is off and offers to open its pane in System Settings.
-    private func offerPrivacySettings(_ title: String, _ message: String, pane: String, dismiss: String) {
+    private func offerPrivacySettings(_ title: String, _ message: String, pane: String, dismiss: String, reopen: Bool = false) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: dismiss)
+        if reopen { alert.addButton(withTitle: "Quit & Reopen") }
         NSApp.activate()
-        if alert.runModal() == .alertFirstButtonReturn,
-           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
-            NSWorkspace.shared.open(url)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: PermissionStatus.openPrivacy(pane)
+        case .alertThirdButtonReturn: CrashRelaunch.relaunch()
+        default: break
         }
     }
 
@@ -1963,10 +1969,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             content.sizingOptions = []
             window.contentView = content
             window.center()
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+                UserDefaults.standard.set(false, forKey: "setupGuideOpen")
+            }
             setupWindow = window
         }
+        defaults.set(true, forKey: "setupGuideOpen")
         NSApp.activate()
         setupWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Brings the open setup guide back to the front after a permission is answered.
+    func raiseSetupGuide() {
+        guard setupWindow?.isVisible == true else { return }
+        showSetupGuide()
     }
 
     func showSettings(page: SettingsPage) {

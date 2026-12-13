@@ -20,7 +20,7 @@ struct SelectionOptions {
     var constraint: SelectionConstraint = .free
     /// Shows a still image of the screen while selecting, and captures from it.
     var freeze = false
-    var magnifier = true
+    var magnifier = false
 }
 
 struct SelectionResult {

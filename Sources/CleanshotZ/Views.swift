@@ -1068,11 +1068,11 @@ private struct PreviewCard: View {
             }
             VStack {
                 HStack {
+                    cornerButton("Close", symbol: "xmark", action: app.removeCurrentPreview)
+                    Spacer()
                     if canPin {
                         cornerButton("Pin to the Screen", symbol: "pin.fill", action: app.pinCurrent)
                     }
-                    Spacer()
-                    cornerButton("Close", symbol: "xmark", action: app.removeCurrentPreview)
                 }
                 .overlay {
                     cornerButton("Fold to Screen Edge (or slide down)", symbol: "chevron.down", action: app.collapsePreview)

@@ -27,6 +27,24 @@ enum CrashRelaunch {
         watcher = nil
     }
 
+    /// Quits and opens the app again, which macOS needs before the app can see a new Screen Recording permission.
+    @MainActor
+    static func relaunch() {
+        let bundle = Bundle.main.bundleURL
+        guard bundle.pathExtension == "app" else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // Waits for this process to exit, then opens the bundle passed as $0.
+        process.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"", bundle.path]
+        do {
+            try process.run()
+        } catch {
+            NSLog("Cleanshot Z couldn't reopen itself: \(error)")
+            return
+        }
+        NSApp.terminate(nil)
+    }
+
     /// Runs in the watcher: waits for `pid` to exit, then reopens the app bundle.
     static func watch(_ pid: pid_t) -> Never {
         let started = Date()

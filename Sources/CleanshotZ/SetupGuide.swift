@@ -9,28 +9,44 @@ final class PermissionStatus: ObservableObject {
     @Published private(set) var accessibility = AXIsProcessTrusted()
     @Published private(set) var camera = AVCaptureDevice.authorizationStatus(for: .video)
     @Published private(set) var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    private var requestedScreen = false
+    /// Goes up when a permission is granted or a camera or microphone prompt is answered,
+    /// so the guide can come back in front of System Settings or the prompt.
+    @Published private(set) var answered = 0
+
+    /// macOS only tells a running app about Screen Recording after it reopens, so once it was asked for,
+    /// a missing permission may just be waiting for that.
+    var screenNeedsReopen: Bool { !screen && ScreenAccess.wasRequested }
 
     func refresh() {
-        screen = CGPreflightScreenCaptureAccess()
-        accessibility = AXIsProcessTrusted()
-        camera = AVCaptureDevice.authorizationStatus(for: .video)
-        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+        let newScreen = CGPreflightScreenCaptureAccess(), newAccessibility = AXIsProcessTrusted()
+        let newCamera = AVCaptureDevice.authorizationStatus(for: .video)
+        let newMicrophone = AVCaptureDevice.authorizationStatus(for: .audio)
+        if (newScreen && !screen) || (newAccessibility && !accessibility)
+            || (camera == .notDetermined && newCamera != .notDetermined) || (newCamera == .authorized && camera != .authorized)
+            || (microphone == .notDetermined && newMicrophone != .notDetermined) || (newMicrophone == .authorized && microphone != .authorized) {
+            answered += 1
+        }
+        screen = newScreen
+        accessibility = newAccessibility
+        camera = newCamera
+        microphone = newMicrophone
     }
 
     func requestScreen() {
-        // macOS only shows its prompt once. After that the switch is in System Settings.
-        if requestedScreen || !CGRequestScreenCaptureAccess() {
-            Self.openPrivacy("Privacy_ScreenCapture")
-        }
-        requestedScreen = true
+        ScreenAccess.request()
         refresh()
+        objectWillChange.send()
     }
 
     func requestAccessibility() {
-        // Shows the macOS prompt, which links to System Settings. Opening the pane covers a dismissed prompt.
-        if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
+        // The first time, the macOS prompt links to System Settings. After that, open the pane directly
+        // rather than showing the prompt and the pane together.
+        let key = "accessibilityRequested"
+        if UserDefaults.standard.bool(forKey: key) {
             Self.openPrivacy("Privacy_Accessibility")
+        } else {
+            UserDefaults.standard.set(true, forKey: key)
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         }
         refresh()
     }
@@ -49,6 +65,24 @@ final class PermissionStatus: ObservableObject {
     static func openPrivacy(_ pane: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+/// Asking for Screen Recording. macOS shows its prompt once per install and only lists the app in
+/// System Settings after it was asked, so the first request shows the prompt and later ones open the pane.
+@MainActor
+enum ScreenAccess {
+    private static let key = "screenAccessRequested"
+
+    static var wasRequested: Bool { UserDefaults.standard.bool(forKey: key) }
+
+    static func request() {
+        if wasRequested {
+            PermissionStatus.openPrivacy("Privacy_ScreenCapture")
+        } else {
+            UserDefaults.standard.set(true, forKey: key)
+            _ = CGRequestScreenCaptureAccess()
         }
     }
 }
@@ -79,8 +113,10 @@ struct SetupGuideView: View {
             Form {
                 Section {
                     row("Screen Recording", symbol: "rectangle.dashed.badge.record", required: true,
-                        detail: "Needed for every screenshot and recording. macOS may ask you to quit and reopen the app after you allow it.",
-                        granted: status.screen, action: status.requestScreen)
+                        detail: status.screenNeedsReopen
+                            ? "Needed for every screenshot and recording. Once it’s on in System Settings, quit and reopen Cleanshot Z so macOS applies it."
+                            : "Needed for every screenshot and recording. macOS may ask you to quit and reopen the app after you allow it.",
+                        granted: status.screen, reopen: status.screenNeedsReopen, action: status.requestScreen)
                     row("Accessibility", symbol: "keyboard",
                         detail: "Shows the keys you press in recordings, when Show keystrokes is on.",
                         granted: status.accessibility, action: status.requestAccessibility)
@@ -123,14 +159,21 @@ struct SetupGuideView: View {
         .frame(width: 560, height: 640)
         .background(Color(nsColor: .windowBackgroundColor))
         .onReceive(poll) { _ in status.refresh() }
+        // A menu bar app loses focus to System Settings or the prompt, and macOS doesn't give it back.
+        .onChange(of: status.answered) { app.raiseSetupGuide() }
     }
 
     private func row(_ title: String, symbol: String, required: Bool = false, detail: String,
-                     granted: Bool, action: @escaping () -> Void) -> some View {
+                     granted: Bool, reopen: Bool = false, action: @escaping () -> Void) -> some View {
         LabeledContent {
             if granted {
                 Label("Allowed", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+            } else if reopen {
+                HStack(spacing: 6) {
+                    Button("Open Settings…", action: action)
+                    Button("Quit & Reopen", action: CrashRelaunch.relaunch)
+                }
             } else {
                 Button("Allow…", action: action)
             }
