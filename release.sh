@@ -2,7 +2,8 @@
 # Builds a release of Cleanshot Z. See docs/releasing.md.
 #
 #   ./release.sh 0.2.0            Build the DMG and appcast into .build/release/. Info.plist is left as it was.
-#   ./release.sh 0.2.0 --publish  Also commit the version, tag v0.2.0, push and create the GitHub release.
+#   ./release.sh 0.2.0 --publish  Also lint, commit the version, tag v0.2.0, push, create the GitHub release
+#                                 and update the Homebrew cask.
 set -eu
 
 cd "$(dirname "$0")"
@@ -24,6 +25,7 @@ if [ "$publish" = 1 ]; then
     [ "$(git branch --show-current)" = main ] || die "Publish from main."
     git diff --quiet && git diff --cached --quiet || die "Commit or stash your changes first."
     git rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "Tag v$version already exists."
+    ./lint.sh || die "Fix the lint findings first. ./format.sh fixes most of them."
 fi
 
 out=".build/release"
@@ -75,3 +77,16 @@ git commit -m "Release - $version"
 git tag -a "v$version" -m "Cleanshot Z $version"
 git push origin main "v$version"
 gh release create "v$version" "$dmg" "$out/appcast.xml" --repo "$repo" --title "Cleanshot Z $version" --generate-notes
+
+# Point the Homebrew cask at the new DMG. Installed copies update through Sparkle, so this is for new installs.
+tap=".build/homebrew-tap"
+if [ -d "$tap/.git" ]; then
+    git -C "$tap" pull --quiet --ff-only
+else
+    git clone --quiet "git@github.com:esafirm/homebrew-tap.git" "$tap"
+fi
+sha=$(shasum -a 256 "$dmg" | awk '{print $1}')
+sed -i '' -e "s/^  version \".*\"$/  version \"$version\"/" -e "s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$tap/Casks/cleanshot-z.rb"
+git -C "$tap" commit --quiet -am "Cleanshot Z - Update to $version"
+git -C "$tap" push --quiet
+printf 'Released %s and updated the Homebrew cask.\n' "$version"

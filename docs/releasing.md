@@ -37,8 +37,9 @@ Each release is tagged `v<version>`, like `v0.2.0`, on the commit that sets that
    ./release.sh 0.2.0 --publish
    ```
 
-   This commits `Release - 0.2.0` with the new version and build number, tags `v0.2.0`, pushes `main` and the tag, and creates the GitHub release with `Cleanshot-Z-0.2.0.dmg` and `appcast.xml` attached. GitHub writes the release notes from the merged pull requests. Edit them on the release page if needed.
-5. Update the Homebrew cask in [esafirm/homebrew-tap](https://github.com/esafirm/homebrew-tap) (`Casks/cleanshot-z.rb`): set `version`, and set `sha256` to the output of `shasum -a 256 .build/release/Cleanshot-Z-0.2.0.dmg`. Installed copies update through Sparkle, so the cask only matters for new installs.
+   This runs `./lint.sh` first and stops on any finding. Then it commits `Release - 0.2.0` with the new version and build number, tags `v0.2.0`, pushes `main` and the tag, and creates the GitHub release with `Cleanshot-Z-0.2.0.dmg` and `appcast.xml` attached. GitHub writes the release notes from the merged pull requests. Edit them on the release page if needed.
+
+   Last, it updates the Homebrew cask in [esafirm/homebrew-tap](https://github.com/esafirm/homebrew-tap): it clones the tap into `.build/homebrew-tap`, sets `version` and `sha256` in `Casks/cleanshot-z.rb`, and pushes `Cleanshot Z - Update to 0.2.0`. Installed copies update through Sparkle, so the cask only matters for new installs.
 
 ## How updates reach people
 
@@ -78,4 +79,4 @@ Updates installed by Sparkle don't need this again.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` compiles the app and the tests on every push to `main` and every pull request. Tests don't run there by default. To run them, open **Actions → Build → Run workflow** and tick **Run the unit tests**, or run `swift test` locally.
+`.github/workflows/build.yml` runs `./lint.sh` and compiles the app and the tests on every push to `main` and every pull request. Tests don't run there by default. To run them, open **Actions → Build → Run workflow** and tick **Run the unit tests**, or run `swift test` locally.
