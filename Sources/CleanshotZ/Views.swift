@@ -1047,6 +1047,8 @@ private struct PreviewCard: View {
                         .frame(width: 36, height: 36)
                         .background(.black.opacity(0.45), in: Circle())
                 }
+                DragImage(file: video.url, preview: video.thumbnail) { app.usePreview(.annotate) }
+                    .accessibilityLabel("Recording. Drag to share, double-click to edit.")
             }
         }
     }
@@ -1196,21 +1198,41 @@ private struct PreviewCard: View {
 }
 
 
+/// Shows `image` and drags the capture out as `file`. With no image it's a clear area over the card.
 private struct DragImage: NSViewRepresentable {
-    let result: CaptureResult
+    let image: NSImage?
+    let file: () throws -> URL
     var onDoubleClick: (() -> Void)?
+
+    init(result: CaptureResult, onDoubleClick: (() -> Void)? = nil) {
+        image = result.image
+        file = result.temporaryFile
+        self.onDoubleClick = onDoubleClick
+    }
+
+    init(file url: URL, preview: NSImage?, onDoubleClick: (() -> Void)? = nil) {
+        image = nil
+        file = { url }
+        self.onDoubleClick = onDoubleClick
+        dragImage = preview
+    }
+
+    /// What follows the pointer when it isn't `image`.
+    private var dragImage: NSImage?
 
     func makeNSView(context: Context) -> DragImageView { DragImageView() }
 
     func updateNSView(_ view: DragImageView, context: Context) {
-        view.result = result
+        view.file = file
+        view.dragImage = image ?? dragImage
         view.onDoubleClick = onDoubleClick
-        view.image = result.image
+        view.image = image
     }
 }
 
 private final class DragImageView: NSImageView, NSDraggingSource {
-    var result: CaptureResult?
+    var file: (() throws -> URL)?
+    var dragImage: NSImage?
     var onDoubleClick: (() -> Void)?
 
     init() {
@@ -1230,38 +1252,20 @@ private final class DragImageView: NSImageView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let result else { return }
-        let exporter = ScreenshotPromise(data: result.data, filename: result.filename)
-        let provider = NSFilePromiseProvider(fileType: result.type.identifier, delegate: exporter)
-        provider.userInfo = exporter
-        let item = NSDraggingItem(pasteboardWriter: provider)
-        item.setDraggingFrame(bounds, contents: result.image)
-        beginDraggingSession(with: [item], event: event, source: self)
+        guard let url = try? file?() else { return }
+        beginDraggingSession(with: [fileDragItem(url, image: dragImage, frame: bounds)], event: event, source: self)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 
-final class ScreenshotPromise: NSObject, NSFilePromiseProviderDelegate {
-    let data: Data
-    let filename: String
-
-    init(data: Data, filename: String) {
-        self.data = data
-        self.filename = filename
-    }
-
-    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { filename }
-
-    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider,
-                             writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
-        do {
-            try data.write(to: url, options: .withoutOverwriting)
-            completionHandler(nil)
-        } catch {
-            completionHandler(error)
-        }
-    }
+/// Drags a file by its URL. A file promise only reaches apps built on AppKit, so browsers and apps built on
+/// Chromium or Electron ignored the drop. Every app takes a file URL, and Finder copies the file.
+@MainActor
+func fileDragItem(_ url: URL, image: NSImage?, frame: CGRect) -> NSDraggingItem {
+    let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+    item.setDraggingFrame(frame, contents: image ?? NSWorkspace.shared.icon(forFile: url.path))
+    return item
 }
 
 

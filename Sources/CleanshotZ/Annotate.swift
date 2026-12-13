@@ -1379,14 +1379,10 @@ private final class DragHandleView: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {}
 
     override func mouseDragged(with event: NSEvent) {
-        guard let export = MainActor.assumeIsolated({ document.export() }) else { return }
+        guard let export = MainActor.assumeIsolated({ document.export() }), let url = try? export.temporaryFile() else { return }
         let image = export.image
-        let exporter = ScreenshotPromise(data: export.data, filename: export.filename)
-        let provider = NSFilePromiseProvider(fileType: export.type.identifier, delegate: exporter)
-        provider.userInfo = exporter
-        let item = NSDraggingItem(pasteboardWriter: provider)
         let aspect = image.size.height / max(image.size.width, 1)
-        item.setDraggingFrame(CGRect(x: 0, y: 0, width: 160, height: 160 * aspect), contents: image)
+        let item = fileDragItem(url, image: image, frame: CGRect(x: 0, y: 0, width: 160, height: 160 * aspect))
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
