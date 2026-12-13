@@ -252,7 +252,8 @@ private struct VideoEditorView: View {
                 }
                 PlayerSurface(player: model.player)
             }
-                .padding(.top, 52)
+                // The title bar's safe area already keeps the video below the title.
+                .padding(.top, 12)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

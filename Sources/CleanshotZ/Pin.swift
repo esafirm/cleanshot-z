@@ -1,7 +1,7 @@
 import AppKit
 import Carbon
 
-/// A screenshot floating above other windows: drag to move, scroll to zoom, right-click for
+/// A screenshot floating above other windows: drag to move, pinch to zoom, scroll to fade, right-click for
 /// opacity, copy, save and close.
 @MainActor
 final class PinWindow: NSObject, NSWindowDelegate {
@@ -50,8 +50,12 @@ final class PinWindow: NSObject, NSWindowDelegate {
         panel.fadeOut { [weak self] in self?.panel.close() }
     }
 
-    func setOpacity(_ value: CGFloat) {
-        panel.alphaValue = value
+    var opacity: CGFloat { panel.alphaValue }
+
+    /// Fades the image, down to a tenth so it never disappears completely.
+    func setOpacity(_ value: CGFloat, flash: Bool = false) {
+        panel.alphaValue = min(max(value, 0.1), 1)
+        if flash { content.flash("Opacity \(Int((panel.alphaValue * 100).rounded()))%") }
     }
 
     /// Zooms around the window's center, between a fifth and four times the natural size.
@@ -61,7 +65,7 @@ final class PinWindow: NSObject, NSWindowDelegate {
         let size = CGSize(width: (naturalSize.width * scale).rounded(), height: (naturalSize.height * scale).rounded())
         panel.setFrame(CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
                               width: size.width, height: size.height), display: true)
-        content.flashZoom(scale)
+        content.flash("\(Int((scale * 100).rounded()))%")
     }
 
     func copyImage() { onCopy?(result) }
@@ -135,7 +139,7 @@ private final class ClosureMenuItem: NSMenuItem {
     @objc private func run() { handler() }
 }
 
-/// Draws the pinned image with a hairline border, a close button on hover and a zoom readout.
+/// Draws the pinned image with a hairline border, a close button on hover and a zoom or opacity readout.
 private final class PinContentView: NSView {
     let image: NSImage
     weak var owner: PinWindow?
@@ -201,8 +205,8 @@ private final class PinContentView: NSView {
         }
     }
 
-    func flashZoom(_ scale: CGFloat) {
-        zoomLabel = "\(Int((scale * 100).rounded()))%"
+    func flash(_ label: String) {
+        zoomLabel = label
         zoomTimer?.invalidate()
         zoomTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.zoomLabel = nil }
@@ -222,10 +226,23 @@ private final class PinContentView: NSView {
         window?.performDrag(with: event)
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    /// Pinching zooms.
+    override func magnify(with event: NSEvent) {
         guard let owner else { return }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 20
-        owner.zoom(to: owner.scale * (1 + delta))
+        owner.zoom(to: owner.scale * (1 + event.magnification))
+    }
+
+    /// Sliding up makes the image more solid and sliding down fades it, following the fingers whether natural
+    /// scrolling is on or off. With Command held, a mouse wheel zooms instead, since a mouse can't pinch.
+    override func scrollWheel(with event: NSEvent) {
+        guard let owner, event.momentumPhase == [] else { return }
+        let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 20
+        if event.modifierFlags.contains(.command) {
+            owner.zoom(to: owner.scale * (1 + step))
+            return
+        }
+        let down = step * (event.isDirectionInvertedFromDevice ? 1 : -1)
+        owner.setOpacity(owner.opacity - down, flash: true)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { owner?.menu() }

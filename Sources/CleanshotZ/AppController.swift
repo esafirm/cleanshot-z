@@ -84,6 +84,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
     private var autoCloseTimer: Timer?
+    /// Bumped by every `fitPreview`, so only the latest one shrinks the panel.
+    private var previewFitToken = 0
     /// Ends a mouse-wheel pull, which has no gesture phases to say when it stops.
     private var wheelPullEnd: Timer?
     private enum PullAxis { case vertical, horizontal }
@@ -133,6 +135,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var picker: CapturePanel?
     private var preview: CapturePanel?
     private var recordingControls: CapturePanel?
+    private var recordingGuide: RecordingGuide?
     private var recordingScreen: NSScreen?
     private var cameraBubble: CameraBubble?
     private var keystrokeOverlay: KeystrokeOverlay?
@@ -525,7 +528,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         let recent = menuItem(for: .showPreview, title: items.count > 1 ? "Show Quick Preview (\(items.count))" : nil)
         recent.isEnabled = currentItem != nil
         menu.addItem(recent)
-        menu.addItem(menuItem(for: .history))
+        // ⌘Z opens history while the menu is open, like ⌘, for Settings. A global shortcut set for history
+        // takes the item's label, and a hidden copy keeps ⌘Z working.
+        let history = menuItem(for: .history)
+        menu.addItem(history)
+        let menuHistory = history.keyEquivalent.isEmpty ? history : menuItem(for: .history)
+        menuHistory.keyEquivalent = "z"
+        menuHistory.keyEquivalentModifierMask = .command
+        if menuHistory !== history {
+            menuHistory.isHidden = true
+            menuHistory.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(menuHistory)
+        }
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings as () -> Void), keyEquivalent: ",")
         settings.target = self
@@ -561,9 +575,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     private func updateStatusItem() {
-        let icon = recording == nil ? "viewfinder" : "record.circle.fill"
         guard let button = statusItem?.button else { return }
-        button.image = NSImage(systemSymbolName: icon, accessibilityDescription: appName)
+        button.image = recording == nil ? MenuBarIcon.idle : MenuBarIcon.recording
         button.imagePosition = .imageLeading
         button.contentTintColor = recording == nil ? nil : .systemRed
         button.toolTip = recording == nil ? appName : "\(appName) is recording"
@@ -600,6 +613,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         guard recordingPhase != nil else {
             recordingControls?.orderOut(nil)
             recordingControls = nil
+            recordingGuide?.close()
+            recordingGuide = nil
             return
         }
         if recordingControls != nil { return }
@@ -687,7 +702,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             self.selection = nil
             self.hideConfirmPanel()
             // Placed again from scratch, since a slide-out may have been cut off halfway. Skipped once the last card is gone.
-            if restorePreview, self.currentItem != nil { self.showPreview(on: previewScreen, expand: false) }
+            // It fades back in place: it only stepped aside, and a slide would still be running when the new capture arrives.
+            if restorePreview, self.currentItem != nil { self.showPreview(on: previewScreen, expand: false, slide: false) }
             if let result { self.finishSelection(result, purpose: purpose) } else { self.releaseDesktopCover() }
         }
         if purpose == .recording || purpose == .scrolling {
@@ -1007,6 +1023,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             let recording = Recording(url: url, source: source, options: options)
             self.recording = recording
             recordingScreen = screen
+            recordingGuide = RecordingGuide(source: source, screen: screen)
+            recordingGuide?.show()
             var session: StudioSession?
             if let project {
                 let (target, size) = studioTarget(source, screen: screen)
@@ -1402,10 +1420,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             refreshMenu()
             return
         }
-        // Restoring a capture that is already here moves it to the bottom of the stack.
-        items.removeAll { $0.id == item.id }
-        items.append(item)
-        itemIndex = items.count - 1
+        // A stack already on this screen makes room first, so the new card slides into it (see `growPreview`).
+        // A hidden one slides in from the edge with the card already in place, instead of two motions at once.
+        let target = screen ?? NSScreen.main
+        let inPlace = actions.contains(.overlay) && preview?.isVisible == true && preview?.screen == target
+        if inPlace {
+            if let target { previewCapacity = PreviewLayout.capacity(height: target.visibleFrame.height - 20) }
+            let count = items.count + (items.contains { $0.id == item.id } ? 0 : 1)
+            growPreview(to: previewSize(items: count, collapsed: false))
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = !inPlace
+        withTransaction(transaction) {
+            // Restoring a capture that is already here moves it to the bottom of the stack.
+            items.removeAll { $0.id == item.id }
+            items.append(item)
+            itemIndex = items.count - 1
+        }
         if actions.contains(.overlay) { showPreview(on: screen) }
         refreshMenu()
         switch item {
@@ -1444,22 +1475,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     var shownPreviews: Range<Int> { max(0, items.count - previewCapacity)..<items.count }
 
     /// Cards have a fixed size, so the panel only grows with the number of captures.
-    private var previewSize: CGSize {
-        PreviewLayout.size(cards: shownPreviews.count, hidden: items.count > previewCapacity, collapsed: previewCollapsed)
+    private var previewSize: CGSize { previewSize(items: items.count, collapsed: previewCollapsed) }
+
+    private func previewSize(items count: Int, collapsed: Bool) -> CGSize {
+        PreviewLayout.size(cards: min(count, previewCapacity), hidden: count > previewCapacity, collapsed: collapsed)
     }
 
     /// The panel's frame in the bottom corner of `screen`, standing on the bottom edge. The folded tab is
     /// centered under the card column.
-    private func previewFrame(on screen: NSScreen?) -> CGRect? {
+    private func previewFrame(on screen: NSScreen?, size: CGSize? = nil) -> CGRect? {
         guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return nil }
-        let size = previewSize, inset = PreviewLayout.inset
+        let size = size ?? previewSize, inset = PreviewLayout.inset
         let column = PreviewLayout.card.width + 2 * PreviewLayout.margin
         let columnX = previewOnRight ? visible.maxX - inset - column : visible.minX + inset
         return CGRect(origin: CGPoint(x: columnX + (column - size.width) / 2, y: visible.minY), size: size)
     }
 
-    /// Shows the stack, unfolded unless `expand` is false.
-    private func showPreview(on screen: NSScreen?, expand: Bool = true) {
+    /// Shows the stack, unfolded unless `expand` is false. A hidden stack slides in from the screen edge,
+    /// or fades in where it was if `slide` is false.
+    private func showPreview(on screen: NSScreen?, expand: Bool = true, slide: Bool = true) {
         let panel = preview ?? CapturePanel.overlay(CGRect(origin: .zero, size: previewSize), title: "Quick Preview")
         if preview == nil {
             let content = FirstMouseHostingView(rootView: PreviewView(app: self))
@@ -1478,8 +1512,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         scheduleAutoClose()
         if panel.isVisible, panel.screen == screen {
             panel.cancelFade()
-            if expand, previewCollapsed { withAnimation(Motion.snap) { previewCollapsed = false } }
-            fitPreview()
+            if expand, previewCollapsed {
+                expandPreview()
+            } else {
+                fitPreview()
+            }
             return
         }
         if expand { previewCollapsed = false }
@@ -1489,9 +1526,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             panel.animateFrame(to: target)
             return
         }
-        // Slide in from the screen edge.
         panel.setFrame(target, display: false)
-        panel.fadeIn(from: offscreen(target))
+        panel.fadeIn(from: slide ? offscreen(target) : nil)
     }
 
     /// Hides Quick Preview after the chosen delay, waiting while the pointer is over it.
@@ -1507,20 +1543,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    /// Fits the panel to the cards. The content sits in the bottom corner, so the panel grows at once
-    /// and the cards animate into the new room. It shrinks once they have animated out.
+    /// Fits the panel to the cards. It grows at once and shrinks once the cards have animated out.
     private func fitPreview() {
-        guard let preview, preview.isVisible, let target = previewFrame(on: preview.screen) else { return }
-        if target.width > preview.frame.width || target.height > preview.frame.height {
-            let grown = CGSize(width: max(target.width, preview.frame.width), height: max(target.height, preview.frame.height))
-            let x = previewOnRight ? target.maxX - grown.width : target.minX
-            preview.setFrame(CGRect(origin: CGPoint(x: x, y: target.minY), size: grown), display: true)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.slide) { [weak self] in
-            guard let self, let preview = self.preview, preview.isVisible,
-                  let target = self.previewFrame(on: preview.screen) else { return }
+        growPreview(to: previewSize)
+        previewFitToken += 1
+        let token = previewFitToken
+        // A later change restarts the wait, so the panel never shrinks under a card that is still moving.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.slide + 0.1) { [weak self] in
+            guard let self, token == previewFitToken, let preview, preview.isVisible,
+                  let target = previewFrame(on: preview.screen) else { return }
             preview.setFrame(target, display: true)
         }
+    }
+
+    /// Makes room for content of `size` before it animates in. Growing the panel moves the stack inside it,
+    /// since SwiftUI measures from the top, and that move would animate along with the cards and make the
+    /// stack jump. So the panel grows and lays out first, and the animated change comes after.
+    private func growPreview(to size: CGSize) {
+        guard let preview, preview.isVisible, let target = previewFrame(on: preview.screen, size: size),
+              target.width > preview.frame.width || target.height > preview.frame.height else { return }
+        let grown = CGSize(width: max(target.width, preview.frame.width), height: max(target.height, preview.frame.height))
+        let x = previewOnRight ? target.maxX - grown.width : target.minX
+        preview.setFrame(CGRect(origin: CGPoint(x: x, y: target.minY), size: grown), display: true)
+        preview.contentView?.layoutSubtreeIfNeeded()
     }
 
     /// Sliding the stack down folds it into a tab at the screen edge. Sliding up on the tab brings it back.
@@ -1587,6 +1632,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
 
     func expandPreview() {
         guard previewCollapsed else { return }
+        growPreview(to: previewSize(items: items.count, collapsed: false))
         withAnimation(Motion.snap) { previewCollapsed = false }
         fitPreview()
         scheduleAutoClose()
@@ -1792,11 +1838,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    /// Moves the current screenshot out of Quick Preview into a floating window above everything.
+    /// Pins the current screenshot in a floating window above everything. It stays in Quick Preview too.
     func pinCurrent() {
         guard case let .screenshot(result) = currentItem, result.type != .gif else { return }
         pin(result, on: preview?.screen ?? NSScreen.atPointer)
-        removeCurrentPreview()
     }
 
     func pin(_ result: CaptureResult, on screen: NSScreen?) {
@@ -1818,9 +1863,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             }
         }
         pin.onAnnotate = { [weak self] result in
-            self?.items.append(.screenshot(result))
-            self?.itemIndex = (self?.items.count ?? 1) - 1
-            self?.annotate(result)
+            guard let self else { return }
+            // A screenshot pinned from Quick Preview is still there, so it isn't added twice.
+            if let index = items.firstIndex(where: { $0.id == PreviewItem.screenshot(result).id }) {
+                itemIndex = index
+            } else {
+                items.append(.screenshot(result))
+                itemIndex = items.count - 1
+            }
+            annotate(result)
         }
         pin.onClose = { [weak self] pin in
             ScreenCapture.includedWindowIDs.remove(pin.windowID)
