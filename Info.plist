@@ -2,52 +2,52 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleDisplayName</key>
-    <string>Cleanshot Z</string>
-    <key>CFBundleExecutable</key>
-    <string>CleanshotZ</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon.icns</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.nolambda.cleanshotz</string>
-    <key>CFBundleName</key>
-    <string>Cleanshot Z</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleURLName</key>
-            <string>com.nolambda.cleanshotz</string>
-            <key>CFBundleURLSchemes</key>
-            <array>
-                <string>cleanshotz</string>
-            </array>
-        </dict>
-    </array>
-    <key>LSMinimumSystemVersion</key>
-    <string>15.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSCameraUsageDescription</key>
-    <string>Cleanshot Z shows your camera in a bubble when you turn on Camera for a screen recording.</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>Cleanshot Z records your microphone when you turn on Mic for a screen recording.</string>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>Cleanshot Z captures the screens and windows you choose for screenshots and recordings.</string>
-    <key>SUFeedURL</key>
-    <string>https://github.com/esafirm/cleanshot-z/releases/latest/download/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>Zc/6A9xS9QInT2stVqv2hpzialHUcQhLdO8yRT27jU0=</string>
-    <key>SUEnableAutomaticChecks</key>
-    <true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Cleanshot Z</string>
+	<key>CFBundleExecutable</key>
+	<string>CleanshotZ</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.nolambda.cleanshotz</string>
+	<key>CFBundleName</key>
+	<string>Cleanshot Z</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.nolambda.cleanshotz</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cleanshotz</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Cleanshot Z shows your camera in a bubble when you turn on Camera for a screen recording.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Cleanshot Z records your microphone when you turn on Mic for a screen recording.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Cleanshot Z captures the screens and windows you choose for screenshots and recordings.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/esafirm/cleanshot-z/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>Zc/6A9xS9QInT2stVqv2hpzialHUcQhLdO8yRT27jU0=</string>
 </dict>
 </plist>
