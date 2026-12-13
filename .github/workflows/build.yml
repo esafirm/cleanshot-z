@@ -1,4 +1,4 @@
-# Checks that the app and its tests compile. Tests only run when started by hand:
+# Checks formatting and lint rules, and that the app and its tests compile. Tests only run when started by hand:
 # Actions → Build → Run workflow, with "Run the unit tests" ticked.
 name: Build
 
@@ -18,6 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SwiftFormat and SwiftLint
+        run: brew install swiftformat swiftlint
+      - name: Check formatting and lint rules
+        run: ./lint.sh
+
   build:
     runs-on: macos-26
     timeout-minutes: 30

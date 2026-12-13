@@ -29,7 +29,19 @@ open ".build/Cleanshot Z.app"
 
 To install your build on this Mac, run `./install.sh`. It builds the app, quits the installed copy, replaces `/Applications/Cleanshot Z.app` and opens it. Your permissions carry over when the build is signed with the local certificate in [docs/releasing.md](docs/releasing.md). Set `CLEANSHOTZ_INSTALL_DIR` to install somewhere else.
 
-Click the viewfinder in the menu bar to start. On a new install, a setup guide walks through the permissions the app uses and the macOS screenshot shortcuts that share its keys. Open it again from **Settings → Advanced → Show Setup Guide**. The app starts at login by default. Turn this off under **Settings → General → Start at login**. On first capture, enable Cleanshot Z under **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if macOS asks.
+### Scripts and code style
+
+| Script | What it does |
+|---|---|
+| `./build-app.sh` | Builds and signs `.build/Cleanshot Z.app`. |
+| `./install.sh` | Builds the app and installs it in `/Applications`, replacing the installed copy. |
+| `./format.sh` | Formats the code with SwiftFormat and applies SwiftLint's fixes. Run it before committing. |
+| `./lint.sh` | Checks formatting and lint rules without changing files, and fails on any finding. CI runs it on every push. `./lint.sh --analyze` also finds unused code and imports from a full build, which takes a few minutes. |
+| `./release.sh` | Builds and publishes a release. See [docs/releasing.md](docs/releasing.md). |
+
+Install the tools with `brew install swiftformat swiftlint`. The style lives in `.swiftformat`, `.swiftlint.yml` and `.editorconfig`: 4 spaces, LF line endings and 160 columns. SwiftFormat owns the layout and SwiftLint checks best practices. A rule that doesn't fit one spot is turned off on that line with a comment saying why.
+
+Click the Z in the menu bar to start. On a new install, a setup guide walks through the permissions the app uses and the macOS screenshot shortcuts that share its keys. Open it again from **Settings → Advanced → Show Setup Guide**. The app starts at login by default. Turn this off under **Settings → General → Start at login**. On first capture, enable Cleanshot Z under **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen the app if macOS asks.
 
 ## Shortcuts
 

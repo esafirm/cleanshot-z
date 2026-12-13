@@ -1,0 +1,21 @@
+# SwiftFormat settings. Run ./format.sh to apply them, ./lint.sh to check.
+# Matches .editorconfig: 4 spaces, LF, 160 columns.
+
+--swiftversion 5.10
+--exclude .build,docs
+
+--indent 4
+--maxwidth 160
+--linebreaks lf
+--ifdef no-indent
+--ranges no-space
+--stripunusedargs closure-only
+--wraparguments preserve
+--wrapparameters preserve
+--wrapcollections preserve
+
+# Same-line braces stay, even after a condition that spans lines.
+--disable wrapMultilineStatementBraces
+
+# Number literals stay as written, since the code groups digits and hex to match what they stand for.
+--disable numberFormatting
