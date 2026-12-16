@@ -7,7 +7,10 @@ import SwiftUI
 @MainActor
 final class AnnotateWindow: NSObject, NSWindowDelegate {
     enum Outcome {
-        case copied, saved
+        case copied
+        case saved(URL)
+        /// Dragged into another app or Finder, which took it.
+        case dropped
         /// Closed without copying or saving. Carries the edited PNG when anything changed.
         case closed(Data?)
     }
@@ -41,8 +44,9 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.minSize = CGSize(width: 900, height: 480)
         window.delegate = self
-        let view = AnnotateView(document: document, copy: { [weak self] in self?.finish(.copied) },
-                                save: { [weak self] in self?.finish(.saved) })
+        let view = AnnotateView(document: document, copy: { [weak self] in self?.finish(saving: false) },
+                                save: { [weak self] in self?.finish(saving: true) },
+                                dropped: { [weak self] in self?.dropped() })
         window.contentView = NSHostingView(rootView: view)
         window.center()
     }
@@ -52,26 +56,29 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func finish(_ outcome: Outcome) {
+    private func finish(saving: Bool) {
         document.applyCrop()
         guard let export = document.export() else {
             fail("The image could not be encoded.")
             return
         }
         do {
-            switch outcome {
-            case .copied:
+            if saving {
+                outcome = try .saved(export.save(in: folder))
+            } else {
                 try export.copyToPasteboard()
-            case .saved:
-                try export.save(in: folder)
-            case .closed:
-                break
+                outcome = .copied
             }
         } catch {
             fail(error.localizedDescription)
             return
         }
-        self.outcome = outcome
+        window.close()
+    }
+
+    /// The image went into another app, so the capture is done with, like after Copy.
+    private func dropped() {
+        outcome = .dropped
         window.close()
     }
 
@@ -98,6 +105,7 @@ private struct AnnotateView: View {
     @ObservedObject var document: AnnotationDocument
     let copy: () -> Void
     let save: () -> Void
+    let dropped: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -207,9 +215,9 @@ private struct AnnotateView: View {
                     .controlSize(.regular)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            DragHandle(document: document)
+            DragHandle(document: document, onDrop: dropped)
                 .frame(width: 104, height: 30)
-                .help("Drag the annotated image into another app")
+                .help("Drag the annotated image into another app, which closes the editor")
             HStack(spacing: 8) {
                 Button("Copy", action: copy)
                     .keyboardShortcut("c", modifiers: .command)
@@ -280,18 +288,20 @@ private struct WidthPicker: View {
 
 private struct DragHandle: NSViewRepresentable {
     let document: AnnotationDocument
+    let onDrop: () -> Void
 
     func makeNSView(context: Context) -> DragHandleView { DragHandleView(document: document) }
-    func updateNSView(_ view: DragHandleView, context: Context) {}
+    func updateNSView(_ view: DragHandleView, context: Context) { view.onDrop = onDrop }
 }
 
 private final class DragHandleView: NSView, NSDraggingSource {
     private let document: AnnotationDocument
+    var onDrop: (() -> Void)?
 
     init(document: AnnotationDocument) {
         self.document = document
         super.init(frame: .zero)
-        toolTip = "Drag the annotated image into another app"
+        toolTip = "Drag the annotated image into another app, which closes the editor"
     }
 
     required init?(coder: NSCoder) { nil }
@@ -322,4 +332,8 @@ private final class DragHandleView: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if !operation.isEmpty { onDrop?() }
+    }
 }

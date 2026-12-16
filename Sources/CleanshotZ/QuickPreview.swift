@@ -234,7 +234,7 @@ private struct PreviewCard: View {
         }
         switch item {
         case let .screenshot(result):
-            DragImage(result: result) { app.usePreview(.annotate) }
+            DragImage(result: result, onDoubleClick: { app.usePreview(.annotate) }, onDrop: dropped)
                 .accessibilityLabel("Screenshot, \(Int(result.size.width)) by \(Int(result.size.height)) pixels. Drag to share, double-click to annotate.")
         case let .recording(video):
             ZStack {
@@ -250,10 +250,15 @@ private struct PreviewCard: View {
                         .frame(width: 36, height: 36)
                         .background(.black.opacity(0.45), in: Circle())
                 }
-                DragImage(file: video.url, preview: video.thumbnail) { app.usePreview(.annotate) }
+                DragImage(file: video.url, preview: video.thumbnail, onDoubleClick: { app.usePreview(.annotate) }, onDrop: dropped)
                     .accessibilityLabel("Recording. Drag to share, double-click to edit.")
             }
         }
+    }
+
+    /// A capture dropped into another app is done with, like one copied or saved. Option keeps it, as it does for Copy.
+    private func dropped() {
+        if !NSEvent.modifierFlags.contains(.option) { app.removePreview(id: item.id) }
     }
 
     private var controls: some View {
@@ -275,8 +280,13 @@ private struct PreviewCard: View {
                 HStack {
                     cornerButton("Close", symbol: "xmark", action: app.removeCurrentPreview)
                     Spacer()
-                    if canPin {
-                        cornerButton("Pin to the Screen", symbol: "pin.fill", action: app.pinCurrent)
+                    HStack(spacing: 6) {
+                        if canTrash {
+                            cornerButton("Move to Trash", symbol: "trash.fill", action: app.trashCurrent)
+                        }
+                        if canPin {
+                            cornerButton("Pin to the Screen", symbol: "pin.fill", action: app.pinCurrent)
+                        }
                     }
                 }
                 .overlay {
@@ -296,6 +306,9 @@ private struct PreviewCard: View {
             .padding(8)
         }
     }
+
+    /// Only a capture saved to its own file has something to trash.
+    private var canTrash: Bool { app.trashableFile(for: item) != nil }
 
     private var canPin: Bool {
         if case let .screenshot(result) = item { result.type != .gif } else { false }
@@ -396,6 +409,9 @@ private struct PreviewCard: View {
         Divider()
         Button("Fold to Screen Edge", action: app.collapsePreview)
         Button("Temporarily Hide", action: app.hidePreview)
+        if canTrash {
+            Button("Move to Trash", action: app.trashCurrent)
+        }
         Button("Close", action: app.removeCurrentPreview)
     }
 }
@@ -405,17 +421,21 @@ private struct DragImage: NSViewRepresentable {
     let image: NSImage?
     let file: () throws -> URL
     var onDoubleClick: (() -> Void)?
+    /// Runs when another app or Finder takes the drop.
+    var onDrop: (() -> Void)?
 
-    init(result: CaptureResult, onDoubleClick: (() -> Void)? = nil) {
+    init(result: CaptureResult, onDoubleClick: (() -> Void)? = nil, onDrop: (() -> Void)? = nil) {
         image = result.image
         file = result.temporaryFile
         self.onDoubleClick = onDoubleClick
+        self.onDrop = onDrop
     }
 
-    init(file url: URL, preview: NSImage?, onDoubleClick: (() -> Void)? = nil) {
+    init(file url: URL, preview: NSImage?, onDoubleClick: (() -> Void)? = nil, onDrop: (() -> Void)? = nil) {
         image = nil
         file = { url }
         self.onDoubleClick = onDoubleClick
+        self.onDrop = onDrop
         dragImage = preview
     }
 
@@ -428,6 +448,7 @@ private struct DragImage: NSViewRepresentable {
         view.file = file
         view.dragImage = image ?? dragImage
         view.onDoubleClick = onDoubleClick
+        view.onDrop = onDrop
         view.image = image
     }
 }
@@ -436,6 +457,7 @@ private final class DragImageView: NSImageView, NSDraggingSource {
     var file: (() throws -> URL)?
     var dragImage: NSImage?
     var onDoubleClick: (() -> Void)?
+    var onDrop: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -459,6 +481,11 @@ private final class DragImageView: NSImageView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    /// A drop that nothing took ends with no operation, and the card stays.
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if !operation.isEmpty { onDrop?() }
+    }
 }
 
 /// Drags a file by its URL. A file promise only reaches apps built on AppKit, so browsers and apps built on

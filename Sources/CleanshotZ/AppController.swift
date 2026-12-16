@@ -981,6 +981,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var toastTask: Task<Void, Never>?
 
     /// A short notice near the bottom of the screen that fades out on its own.
+    /// Says where a saved capture went, by folder and file name.
+    func showSavedToast(_ url: URL) {
+        let folder = FileManager.default.displayName(atPath: url.deletingLastPathComponent().path)
+        showToast(symbol: "checkmark.circle.fill", title: "Saved to \(folder)", detail: url.lastPathComponent)
+    }
+
     func showToast(symbol: String, title: String, detail: String? = nil) {
         toastTask?.cancel()
         toast?.orderOut(nil)
@@ -1454,7 +1460,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         case .recording where record: afterCapture.actions(screenshot: false)
         default: [.overlay]
         }
-        runAfterCapture(actions, for: item, on: screen)
+        let item = runAfterCapture(actions, for: item, on: screen)
         let opensEditor = actions.contains(.annotate) || actions.contains(.editVideo)
         guard actions.contains(.overlay) || opensEditor else {
             refreshMenu()
@@ -1486,13 +1492,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    private func runAfterCapture(_ actions: Set<AfterCaptureAction>, for item: PreviewItem, on screen: NSScreen?) {
+    /// Returns the item with its saved file, so Quick Preview shows Show in Finder and Move to Trash for it.
+    private func runAfterCapture(_ actions: Set<AfterCaptureAction>, for item: PreviewItem, on screen: NSScreen?) -> PreviewItem {
         do {
             switch item {
-            case let .screenshot(result):
+            case var .screenshot(result):
                 if actions.contains(.copy) { try result.copyToPasteboard() }
-                if actions.contains(.save), result.fileURL == nil { try result.save(in: outputFolder) }
+                if actions.contains(.save), result.fileURL == nil { result.fileURL = try result.save(in: outputFolder) }
                 if actions.contains(.pin), result.type != .gif { pin(result, on: screen) }
+                return .screenshot(result)
             case let .recording(video):
                 if actions.contains(.copy) {
                     let pasteboard = NSPasteboard.general
@@ -1503,6 +1511,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         } catch {
             showError("Couldn’t finish the capture", error.localizedDescription)
         }
+        return item
     }
 
     private func reopenPreview() {
@@ -1570,7 +1579,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         panel.fadeIn(from: slide ? offscreen(target) : nil)
     }
 
-    /// Hides Quick Preview after the chosen delay, waiting while the pointer is over it.
+    /// Hides Quick Preview after the chosen delay, waiting while the pointer is over it or a button is held.
+    /// A card dragged to another app leaves the stack with the button down, and hiding it then would
+    /// slide the stack away mid-drag.
     private func scheduleAutoClose() {
         autoCloseTimer?.invalidate()
         autoCloseTimer = nil
@@ -1578,7 +1589,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         autoCloseTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(previewAutoClose), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let preview = self.preview, preview.isVisible else { return }
-                if preview.frame.contains(NSEvent.mouseLocation) { self.scheduleAutoClose() } else { self.hidePreview() }
+                let busy = preview.frame.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons & 1 != 0
+                if busy { self.scheduleAutoClose() } else { self.hidePreview() }
             }
         }
     }
@@ -1721,7 +1733,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
                 NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
                 return
             case let (.copy, .screenshot(result)): try result.copyToPasteboard()
-            case let (.save, .screenshot(result)): try result.save(in: outputFolder)
+            case let (.save, .screenshot(result)): try showSavedToast(result.save(in: outputFolder))
             case let (.copy, .recording(video)): recordingPlayer.play(video); return
             case let (.save, .recording(video)): NSWorkspace.shared.activateFileViewerSelecting([video.url]); return
             default: return
@@ -1746,8 +1758,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             guard let self else { return }
             annotators.removeAll { $0 === annotator }
             let index = items.firstIndex { if case let .screenshot(item) = $0 { item.id == result.id } else { false } }
+            if case let .saved(url) = outcome { showSavedToast(url) }
             switch outcome {
-            case .copied, .saved:
+            case .copied, .saved, .dropped:
                 if let index {
                     items.remove(at: index)
                     itemIndex = max(0, min(itemIndex, items.count - 1))
@@ -1851,20 +1864,47 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     /// Saves an unsaved screenshot to the capture folder, then shows the file in Finder.
+    /// The card stays either way, since this only shows the file. Save is what closes it.
     func showCurrentInFinder() {
         switch currentItem {
-        case let .screenshot(result) where result.fileURL == nil:
+        case var .screenshot(result) where result.fileURL == nil:
             do {
-                try NSWorkspace.shared.activateFileViewerSelecting([result.save(in: outputFolder)])
+                result.fileURL = try result.save(in: outputFolder)
             } catch {
                 showError("Couldn’t save the screenshot", error.localizedDescription)
                 return
             }
-            removeCurrentPreview()
+            items[itemIndex] = .screenshot(result)
+            NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
         case let .screenshot(result): NSWorkspace.shared.activateFileViewerSelecting([result.fileURL!])
         case let .recording(video): NSWorkspace.shared.activateFileViewerSelecting([video.url])
         case nil: break
         }
+    }
+
+    /// The capture's own file on disk, which Move to Trash removes. Files in the history folder belong to
+    /// history, and a Studio project's raw recording to the project, so those captures have none.
+    func trashableFile(for item: PreviewItem) -> URL? {
+        let url: URL?, owners: [URL]
+        switch item {
+        case let .screenshot(result): (url, owners) = (result.fileURL, [history.folder])
+        case let .recording(video): (url, owners) = (video.url, [history.folder] + (video.project.map { [$0] } ?? []))
+        }
+        guard let path = url?.standardizedFileURL.path,
+              !owners.contains(where: { path.hasPrefix($0.standardizedFileURL.path + "/") }) else { return nil }
+        return url
+    }
+
+    /// Moves the current capture's file to the Trash and closes its card. Finder's Put Back restores it.
+    func trashCurrent() {
+        guard let currentItem, let url = trashableFile(for: currentItem) else { return }
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            showError("Couldn’t move the capture to the Trash", error.localizedDescription)
+            return
+        }
+        removeCurrentPreview()
     }
 
     func rotateCurrentLeft() {
@@ -1887,6 +1927,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         pin.onCopy = { [weak self] result in
             do {
                 try result.copyToPasteboard()
+                self?.showToast(symbol: "doc.on.clipboard.fill", title: "Copied")
             } catch {
                 self?.showError("Couldn’t copy the screenshot", error.localizedDescription)
             }
@@ -1894,8 +1935,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         pin.onSave = { [weak self] result in
             guard let self else { return }
             do {
-                let url = try result.save(in: outputFolder)
-                showToast(symbol: "checkmark.circle.fill", title: "Saved", detail: url.lastPathComponent)
+                try showSavedToast(result.save(in: outputFolder))
             } catch {
                 showError("Couldn’t save the screenshot", error.localizedDescription)
             }
@@ -2025,10 +2065,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     }
 
     func removeCurrentPreview() {
-        guard currentItem != nil else { return }
-        items.remove(at: itemIndex)
+        if let currentItem { removePreview(id: currentItem.id) }
+    }
+
+    /// Closes the card for one capture. Drops go by id, since the pointer may have crossed other cards on its way out.
+    func removePreview(id: String) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items.remove(at: index)
         // The cards above move down a place, so the one now under the pointer is the next older capture.
-        itemIndex = max(0, min(itemIndex - 1, items.count - 1))
+        if index <= itemIndex { itemIndex -= 1 }
+        itemIndex = max(0, min(itemIndex, items.count - 1))
         if items.isEmpty { hidePreview() } else { fitPreview() }
         refreshMenu()
     }
