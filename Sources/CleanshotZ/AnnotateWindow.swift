@@ -8,17 +8,19 @@ import SwiftUI
 final class AnnotateWindow: NSObject, NSWindowDelegate {
     enum Outcome {
         case copied
-        case saved(URL)
         /// Dragged into another app or Finder, which took it.
         case dropped
-        /// Closed without copying or saving. Carries the edited PNG when anything changed.
-        case closed(Data?)
+        /// Closed by hand. Carries the edited image when anything changed, with its file when that is up to date.
+        case closed(CaptureResult?)
     }
 
     let document: AnnotationDocument
     private let window: NSWindow
     private let folder: URL
     private var outcome: Outcome?
+    /// The last save. Saving again updates its file, and closing hands it back unless it was edited since.
+    private var saved: CaptureResult?
+    var onSave: ((URL) -> Void)?
     var onFinish: ((Outcome) -> Void)?
 
     init?(result: CaptureResult, folder: URL, reduction: Double) {
@@ -44,8 +46,8 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.minSize = CGSize(width: 900, height: 480)
         window.delegate = self
-        let view = AnnotateView(document: document, copy: { [weak self] in self?.finish(saving: false) },
-                                save: { [weak self] in self?.finish(saving: true) },
+        let view = AnnotateView(document: document, copy: { [weak self] in self?.copy() },
+                                save: { [weak self] in self?.save() },
                                 dropped: { [weak self] in self?.dropped() })
         window.contentView = NSHostingView(rootView: view)
         window.center()
@@ -56,24 +58,36 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func finish(saving: Bool) {
-        document.applyCrop()
-        guard let export = document.export() else {
+    private func copy() {
+        export { image in
+            try image.copyToPasteboard()
+            outcome = .copied
+            window.close()
+        }
+    }
+
+    /// Saves without closing, so the image can be edited further or copied and dragged as well.
+    func save() {
+        export { image in
+            var image = image
+            let url = try image.save(in: folder, replacing: saved)
+            image.fileURL = url
+            saved = image
+            onSave?(url)
+        }
+    }
+
+    private func export(_ use: (CaptureResult) throws -> Void) {
+        document.finishCrop()
+        guard let image = document.export() else {
             fail("The image could not be encoded.")
             return
         }
         do {
-            if saving {
-                outcome = try .saved(export.save(in: folder))
-            } else {
-                try export.copyToPasteboard()
-                outcome = .copied
-            }
+            try use(image)
         } catch {
             fail(error.localizedDescription)
-            return
         }
-        window.close()
     }
 
     /// The image went into another app, so the capture is done with, like after Copy.
@@ -92,10 +106,14 @@ final class AnnotateWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         document.applyCrop()
-        let unchanged = document.annotations.isEmpty && document.crop == nil && document.background == nil
-        let outcome = outcome ?? .closed(unchanged ? nil : document.render())
-        onFinish?(outcome)
+        onFinish?(outcome ?? .closed(edited))
         onFinish = nil
+    }
+
+    private var edited: CaptureResult? {
+        if let saved, document.export()?.data == saved.data { return saved }
+        let unchanged = document.annotations.isEmpty && document.crop == nil && document.background == nil
+        return unchanged ? nil : document.render().flatMap { try? CaptureResult(png: $0) }
     }
 }
 
@@ -225,7 +243,7 @@ private struct AnnotateView: View {
                 Button("Save", action: save)
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
-                    .help("Save to the capture folder and close (⌘S)")
+                    .help("Save to the capture folder (⌘S)")
             }
             .controlSize(.large)
             .frame(maxWidth: .infinity, alignment: .trailing)

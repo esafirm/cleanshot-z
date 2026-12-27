@@ -33,7 +33,7 @@ These only had off-screen renders or unit tests. Check them by hand:
 - **Studio settings.** Changing a default affects the next Studio recording only. Turning off Smart Zooms gives a recording with no zooms.
 - **Size fields.** The capture bar and recording options show pixels, and typing a size gives the matching area on Retina and non-Retina screens.
 - **Animations.** Open and close of Quick Preview, the capture bar, history, pins, toasts, countdown, recording controls and options, scrolling capture and the camera bubble.
-- **Annotate.** Responsiveness and the background shadow on a 5K screenshot.
+- **Annotate.** Responsiveness and the background shadow on a 5K screenshot. Save keeps the window open and shows the Saved toast, a second save after more edits updates the same file, and closing puts the edited capture back in Quick Preview.
 - **Keystrokes.** The overlay shows in the video, both modes, typing runs together, the Accessibility prompt on first use, and nothing shows in password fields.
 - **Hide notifications.** A banner that arrives mid-recording is left out of the video. Check whether desktop widgets disappear from recordings too, since the same part of macOS may draw them.
 - **Setup guide.** Opens on a new install (a user account that hasn't allowed screen recording yet), each Allow button, the status refresh after allowing, and Turn Off for the macOS shortcuts.

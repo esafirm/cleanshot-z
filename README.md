@@ -6,6 +6,8 @@ Cleanshot Z is a macOS menu bar app for screenshots and screen recordings. Captu
 
 ## Install
 
+The download page is [cleanshotz.menolakngantor.fyi](https://cleanshotz.menolakngantor.fyi/).
+
 With Homebrew:
 
 ```sh
@@ -79,7 +81,7 @@ Capture Window, Capture Previous Area, Scrolling Capture, Capture Text, Show Qui
 - New files are named from the pattern in **Settings → General → File name**, by default `{type} {date} at {time}`, such as `Screenshot 2026-12-11 at 14.05.09.png`. The other tokens are {year}, {month}, {day}, {hour}, {minute} and {second}. A taken name gets a number.
 - **Settings → General → After Capture** chooses what happens after each screenshot or recording: show the overlay, copy, save, annotate, pin or open the video editor. **Settings → Quick Access** sets the overlay's side and an auto-close delay.
 - Pinned screenshots float above other windows. Pinning from Quick Preview keeps the capture there too. Drag to move, pinch to zoom (Command-scroll with a mouse), slide up or down to change the opacity, double-click to annotate and right-click for more.
-- Annotate has arrows, shapes, lines, a pen, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. The video editor trims recordings, exports MP4 or GIF and compresses them.
+- Annotate has arrows, shapes, lines, a pen, text, counters, a highlighter, pixelate, blur, spotlight and crop, a color picker with saved colors, and a background tool with gradient, wallpaper or solid backdrops. **Save** (⌘S) keeps the window open, so you can go on editing. Saving again updates the same file, unless that file was changed or moved in the meantime. **Copy** closes the window. The video editor trims recordings, exports MP4 or GIF and compresses them.
 - Capture History keeps a copy of every capture. Recordings saved on another drive are linked instead of copied, so restoring one needs the original file. Open it from the menu bar (⌘Z while the menu is open), filter by type (Tab cycles the filters), and press Return to restore a capture to Quick Preview or Delete to remove it. Captures are kept for 30 days by default. Change that or turn history off in **Settings → General**.
 
 ## Links and startup

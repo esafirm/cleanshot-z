@@ -1745,8 +1745,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
     }
 
-    /// Opens Annotate for a Quick Preview screenshot. Copying or saving there consumes the capture,
-    /// like the same actions in Quick Preview. Closing keeps it, with the edits applied.
+    /// Opens Annotate for a Quick Preview screenshot. Copying or dragging out of there consumes the
+    /// capture, like in Quick Preview. Saving leaves Annotate open, and closing keeps the capture with the edits applied.
     func annotate(_ result: CaptureResult) {
         guard let annotator = AnnotateWindow(result: result, folder: outputFolder, reduction: compressionReduction) else {
             showError("Couldn’t open the screenshot", CaptureError.emptyImage.localizedDescription)
@@ -1754,21 +1754,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         }
         annotators.append(annotator)
         hidePreview()
+        annotator.onSave = { [weak self] in self?.showSavedToast($0) }
         annotator.onFinish = { [weak self, weak annotator] outcome in
             guard let self else { return }
             annotators.removeAll { $0 === annotator }
             let index = items.firstIndex { if case let .screenshot(item) = $0 { item.id == result.id } else { false } }
-            if case let .saved(url) = outcome { showSavedToast(url) }
             switch outcome {
-            case .copied, .saved, .dropped:
+            case .copied, .dropped:
                 if let index {
                     items.remove(at: index)
                     itemIndex = max(0, min(itemIndex, items.count - 1))
                 }
                 refreshMenu()
                 if items.isEmpty { return }
-            case let .closed(png):
-                if let index, let png, let edited = try? CaptureResult(png: png) {
+            case let .closed(edited):
+                if let index, let edited {
                     items[index] = .screenshot(edited)
                     itemIndex = index
                 }

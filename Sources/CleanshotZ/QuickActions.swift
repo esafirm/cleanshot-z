@@ -47,6 +47,15 @@ extension CaptureResult {
         return url
     }
 
+    /// Saves over `previous`, an earlier version of the same image, so repeated saves keep one file.
+    /// If that file was moved, changed by another app or has another format, this one gets its own.
+    func save(in folder: URL, replacing previous: CaptureResult?) throws -> URL {
+        guard let previous, previous.type == type, let url = previous.fileURL,
+              (try? Data(contentsOf: url)) == previous.data else { return try save(in: folder) }
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
     /// The capture's file, writing it to a temporary folder first when it isn't on disk yet.
     /// Other apps, Mail and Quick Look need a file.
     func temporaryFile() throws -> URL {

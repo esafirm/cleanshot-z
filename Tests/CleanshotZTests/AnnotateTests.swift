@@ -129,3 +129,64 @@ final class BackgroundTests: XCTestCase {
         XCTAssertNil(HSBA.fromHex("12345", alpha: 1))
     }
 }
+
+// MARK: - Saving
+
+extension AnnotateTests {
+    private func line(to x: CGFloat) -> Annotation {
+        Annotation(shape: .line(.zero, CGPoint(x: x, y: 50)), color: .red, width: 4)
+    }
+
+    private func files(in folder: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    }
+
+    func testSaveKeepsAnnotateOpenAndTheImage() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("annotate-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let annotator = try XCTUnwrap(AnnotateWindow(result: CaptureResult(blankImage()), folder: folder, reduction: 0.5))
+        var saves: [URL] = [], outcome: AnnotateWindow.Outcome?
+        annotator.onSave = { saves.append($0) }
+        annotator.onFinish = { outcome = $0 }
+
+        annotator.document.add(line(to: 50))
+        annotator.save()
+        XCTAssertNil(outcome, "Saving leaves the editor open")
+        annotator.document.add(line(to: 90))
+        annotator.save()
+        XCTAssertEqual(saves.count, 2)
+        XCTAssertEqual(saves.first, saves.last, "Saving again updates the same file")
+        XCTAssertEqual(try files(in: folder).count, 1)
+
+        annotator.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        guard case let .closed(edited?) = outcome else { return XCTFail("Closing hands the image back") }
+        XCTAssertEqual(edited.fileURL, saves.last)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(edited.fileURL)), edited.data)
+    }
+
+    func testEditsAfterASaveComeBackUnsaved() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("annotate-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let annotator = try XCTUnwrap(AnnotateWindow(result: CaptureResult(blankImage()), folder: folder, reduction: 0.5))
+        var url: URL?, outcome: AnnotateWindow.Outcome?
+        annotator.onSave = { url = $0 }
+        annotator.onFinish = { outcome = $0 }
+        annotator.document.add(line(to: 50))
+        annotator.save()
+
+        // Another app changed the file, so the next save leaves it alone.
+        let first = try XCTUnwrap(url)
+        try Data([1, 2, 3]).write(to: first)
+        annotator.document.add(line(to: 70))
+        annotator.save()
+        XCTAssertNotEqual(url, first)
+        XCTAssertEqual(try Data(contentsOf: first), Data([1, 2, 3]))
+
+        annotator.document.add(line(to: 90))
+        annotator.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        guard case let .closed(edited?) = outcome else { return XCTFail("Closing hands the image back") }
+        XCTAssertNil(edited.fileURL)
+    }
+}
