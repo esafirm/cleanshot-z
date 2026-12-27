@@ -87,4 +87,4 @@ Updates installed by Sparkle don't need this again.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` runs `./lint.sh` and compiles the app and the tests on every push to `main` and every pull request. Tests don't run there by default. To run them, open **Actions → Build → Run workflow** and tick **Run the unit tests**, or run `swift test` locally.
+`.github/workflows/build.yml` runs `./lint.sh`, builds the app and runs the unit tests on every push to `main` and every pull request. Every commit on `main` keeps its own run, so publishing a release doesn't cancel the build before it. If GitHub has no free Mac for 15 minutes the job stops without building. Re-run it with `gh run rerun <run id> --failed`.

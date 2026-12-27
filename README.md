@@ -106,6 +106,6 @@ Cleanshot Z starts at login by default. If it crashes or is force quit, it opens
 
 ## Development
 
-The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, AVKit for playback and editing, and Vision for text recognition. Run the tests with `swift test`. CI only checks that the app and tests compile. Updates use [Sparkle](https://sparkle-project.org).
+The app uses SwiftUI and AppKit for its interface, ScreenCaptureKit for display capture and recording, AVKit for playback and editing, and Vision for text recognition. Run the tests with `swift test`. CI runs them on every push to `main` and every pull request. Updates use [Sparkle](https://sparkle-project.org).
 
 The build script reuses the local signing identity when its keychain is present in `~/Library/Application Support/Cleanshot Z/Signing`. Builds on a Mac without that keychain are ad hoc signed, so macOS may ask for screen recording permission after an update. The bundle ID changed from `com.framemark.capture` to `com.nolambda.cleanshotz`, so builds from before that change need the screen recording, camera and microphone permissions granted again. Settings carry over.
