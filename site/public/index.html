@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cleanshot Z: screenshots and recordings from your Mac's menu bar</title>
+  <meta name="description" content="A free Mac app that captures an area, a window or a whole scrolling page, then lets you mark it up and drag it where it needs to go. macOS 15 or later.">
+  <link rel="canonical" href="https://cleanshotz.menolakngantor.fyi/">
+  <meta name="theme-color" content="#07211c">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Cleanshot Z">
+  <meta property="og:description" content="Screenshots and recordings from your Mac's menu bar. Free, for macOS 15 or later.">
+  <meta property="og:url" content="https://cleanshotz.menolakngantor.fyi/">
+  <meta property="og:image" content="https://cleanshotz.menolakngantor.fyi/img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="64x64" href="/img/icon-64.png">
+  <link rel="apple-touch-icon" href="/img/icon-180.png">
+  <link rel="preload" href="/fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/main.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <div class="hero" data-hero>
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/icon-180.png" alt="" width="36" height="36">Cleanshot Z</a>
+      <nav aria-label="Main">
+        <a href="#install">Install</a>
+        <a href="https://github.com/esafirm/cleanshot-z">GitHub</a>
+      </nav>
+    </header>
+
+    <div class="hero-body">
+      <div class="pitch">
+        <h1>Screenshots and recordings from your menu bar</h1>
+        <p class="lead">Cleanshot Z is a free Mac app. Capture an area, a window or a whole scrolling page, mark it up, then drag it straight into the chat.</p>
+        <a class="button" data-download href="https://github.com/esafirm/cleanshot-z/releases/latest">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v11m0 0 5-5m-5 5-5-5M5 20h14"/></svg>
+          Download for Mac
+        </a>
+        <p class="meta"><span data-release></span>macOS 15 or later, Apple silicon and Intel</p>
+      </div>
+      <img class="window hero-shot" src="/img/annotate.webp" width="1800" height="1320" alt="The Annotate window: a shop page marked up with a box, an arrow, numbered steps and highlighted text, with the card number pixelated.">
+    </div>
+
+    <div class="selection" data-selection aria-hidden="true">
+      <i></i><i></i><i></i><i></i>
+      <span class="size" data-size></span>
+      <span class="hint">Drag anywhere up here to try it</span>
+    </div>
+  </div>
+
+  <main id="main">
+    <section class="wrap bar">
+      <div class="intro">
+        <h2>Every kind of capture in one bar</h2>
+        <p>Press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>5</kbd> and pick. Set a size or a ratio on the right when the picture has to fit somewhere.</p>
+      </div>
+      <img class="bar-shot" src="/img/capture-bar.webp" width="2160" height="440" loading="lazy" alt="The capture bar with Area, Fullscreen, Window, Scrolling, Timer, OCR and Recording, next to the size fields.">
+      <dl class="notes">
+        <div><dt>Scrolling</dt><dd>Stitches a long page into one tall image while you scroll.</dd></div>
+        <div><dt>OCR</dt><dd>Copies the text inside the area you select.</dd></div>
+        <div><dt>Area</dt><dd>Shows a magnifier, so the edge lands on the right pixel.</dd></div>
+      </dl>
+    </section>
+
+    <section class="wrap split">
+      <img class="stack-shot" src="/img/quick-preview.webp" width="860" height="1120" loading="lazy" alt="Three captures stacked in the corner of the screen. The newest shows Copy and Save, with buttons to close, pin, annotate and preview.">
+      <div>
+        <h2>Captures wait in the corner</h2>
+        <p>Each new one lands on a small stack at the edge of the screen. Copy it, save it, or drag it into another app and the card clears itself.</p>
+        <p>Pin a capture to keep it floating above your work. Closed one too early? Capture History keeps a copy for 30 days, or as long as you choose.</p>
+      </div>
+    </section>
+
+    <section class="wrap annotate">
+      <div class="intro">
+        <h2>Point at the thing you mean</h2>
+        <p>Arrows, shapes, text and numbered steps for explaining. Pixelate and blur for whatever shouldn't be shared. Spotlight for the one part that matters, and a backdrop when it's going on a slide.</p>
+      </div>
+      <img class="window" src="/img/background.webp" width="1800" height="1320" loading="lazy" alt="Annotate with the background panel open. The capture sits on a pink and purple backdrop, with one picture in the spotlight and an address blurred.">
+    </section>
+
+    <section class="record">
+      <div class="wrap split">
+        <div>
+          <h2>Record it when a picture won't do</h2>
+          <p>Record an area, a window or the whole screen as a video or a GIF, with your microphone, the Mac's sound and your camera if you want them.</p>
+          <p>Studio Mode adds the finishing for you: it zooms in on what you click, smooths the cursor and sets the recording on a background. Everything can be changed afterwards.</p>
+          <img class="controls-shot" src="/img/recording-controls.webp" width="960" height="360" loading="lazy" alt="Recording controls at 1:24, with stop, pause, restart and delete.">
+        </div>
+        <img class="options-shot" src="/img/recording-options.webp" width="1040" height="720" loading="lazy" alt="Recording options with microphone, system audio, camera, clicks and cursor, above Record GIF, Record Video and Record in Studio Mode.">
+      </div>
+    </section>
+
+    <section class="wrap keys">
+      <h2>The same keys as macOS, plus one</h2>
+      <table>
+        <caption class="sr">Default keyboard shortcuts</caption>
+        <tbody>
+          <tr><th scope="row">Full screen</th><td><kbd>⌘</kbd><kbd>⇧</kbd><kbd>3</kbd></td></tr>
+          <tr><th scope="row">Area</th><td><kbd>⌘</kbd><kbd>⇧</kbd><kbd>4</kbd></td></tr>
+          <tr><th scope="row">Capture bar</th><td><kbd>⌘</kbd><kbd>⇧</kbd><kbd>5</kbd></td></tr>
+          <tr><th scope="row">Record the screen</th><td><kbd>⌘</kbd><kbd>⇧</kbd><kbd>2</kbd></td></tr>
+        </tbody>
+      </table>
+      <p>Setup offers to turn off the macOS shortcuts that use the same keys. You can change all of these in Settings.</p>
+    </section>
+
+    <section id="install" class="install">
+      <div class="wrap">
+        <h2>Install it</h2>
+        <div class="ways">
+          <div>
+            <h3>With the download</h3>
+            <ol>
+              <li>Open the DMG and drag Cleanshot Z to Applications.</li>
+              <li>Open the app. macOS says it can't verify the developer, so click <b>Done</b>.</li>
+              <li>In <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</li>
+            </ol>
+            <p>You do this once. The warning is there because the app isn't notarized by Apple. After that it updates itself.</p>
+            <a class="button" data-download href="https://github.com/esafirm/cleanshot-z/releases/latest">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v11m0 0 5-5m-5 5-5-5M5 20h14"/></svg>
+              Download for Mac
+            </a>
+          </div>
+          <div>
+            <h3>With Homebrew</h3>
+            <div class="command">
+              <code id="brew">brew install --cask esafirm/tap/cleanshot-z</code>
+              <button type="button" data-copy="brew">Copy</button>
+            </div>
+            <p>If Homebrew asks you to trust the tap, run this and install again:</p>
+            <div class="command">
+              <code id="trust">brew trust --cask esafirm/tap/cleanshot-z</code>
+              <button type="button" data-copy="trust">Copy</button>
+            </div>
+            <p>There is no account, and your captures stay on your Mac. On the first capture, macOS asks you to allow screen recording.</p>
+          </div>
+        </div>
+        <p class="sr" role="status" data-status></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>Made by <a href="https://menolakngantor.fyi/">Menolak Ngantor</a>. The code is on <a href="https://github.com/esafirm/cleanshot-z">GitHub</a>.</p>
+    <p>Cleanshot Z is an independent project and is not affiliated with CleanShot X or its makers.</p>
+  </footer>
+</body>
+</html>

@@ -77,6 +77,14 @@ A Developer ID certificate from the Apple Developer Program ($99 a year), with n
 
 Updates installed by Sparkle don't need this again.
 
+## Download page
+
+`site/` holds the page at [cleanshotz.menolakngantor.fyi](https://cleanshotz.menolakngantor.fyi/). It is plain HTML, CSS and JavaScript with no build step, served by Cloudflare Workers.
+
+- The version, size and direct DMG link come from the latest GitHub release when the page loads, so a release needs no change here. If GitHub can't be reached, the buttons open the latest release page.
+- Preview it with `pnpm dlx wrangler dev` in `site/`, and publish it with `pnpm dlx wrangler deploy`.
+- The app pictures in `site/public/img/` are renders of the debug build's demo states. Set `CLEANSHOTZ_DEMO`, `CLEANSHOTZ_DEMO_IMAGES`, `CLEANSHOTZ_DEMO_BACKDROP` and `CLEANSHOTZ_DEMO_OUT`, listed above `showDemo` in `AppController.swift`. Also set `CFFIXED_USER_HOME` to an empty folder, because starting the app applies the default limits to your real Capture History.
+
 ## Continuous integration
 
 `.github/workflows/build.yml` runs `./lint.sh` and compiles the app and the tests on every push to `main` and every pull request. Tests don't run there by default. To run them, open **Actions → Build → Run workflow** and tick **Run the unit tests**, or run `swift test` locally.

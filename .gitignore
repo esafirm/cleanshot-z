@@ -1,4 +1,5 @@
 .build/
+.wrangler/
 .DS_Store
 docs/design-reference/img/
 .swiftpm/
